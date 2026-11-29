@@ -129,46 +129,70 @@ export function PushToggleSwitch() {
   };
 
   return (
-    <div className="bg-surface rounded-[20px] p-4 clay-card border border-white/80 flex items-center gap-3">
-      {/* Kiri: ikon + label */}
-      <div className="w-11 h-11 rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
-        <Icon name={iconName} className="text-[22px]" />
-      </div>
-      <div className="flex-1 min-w-0">
-        <span className="font-body-bold text-body-bold text-text-primary block">
-          Notifikasi Perangkat
-        </span>
-        <span className="font-caption text-caption text-text-muted block">
-          {subLabel}
-        </span>
+    <div className="flex flex-col gap-2">
+      <div className="bg-surface rounded-[20px] p-4 clay-card border border-white/80 flex items-center gap-3">
+        {/* Kiri: ikon + label */}
+        <div className="w-11 h-11 rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+          <Icon name={iconName} className="text-[22px]" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <span className="font-body-bold text-body-bold text-text-primary block">
+            Notifikasi Perangkat
+          </span>
+          <span className="font-caption text-caption text-text-muted block">
+            {subLabel}
+          </span>
+        </div>
+
+        {/* Kanan: toggle switch */}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={state === "subscribed"}
+          aria-label="Toggle notifikasi push"
+          onClick={handleToggle}
+          disabled={isDisabled}
+          className="shrink-0"
+        >
+          <div
+            className={`w-12 h-6 rounded-full transition-colors duration-200 flex items-center px-1 ${
+              state === "subscribed" ? "bg-brand-500" : "bg-surface-container-high"
+            } ${isDisabled ? "opacity-50 cursor-not-allowed" : ""}`}
+          >
+            {state === "loading" ? (
+              <div className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
+            ) : (
+              <div
+                className={`w-4 h-4 rounded-full bg-white shadow transition-transform duration-200 ${
+                  state === "subscribed" ? "translate-x-6" : "translate-x-0"
+                }`}
+              />
+            )}
+          </div>
+        </button>
       </div>
 
-      {/* Kanan: toggle switch */}
-      <button
-        type="button"
-        role="switch"
-        aria-checked={state === "subscribed"}
-        aria-label="Toggle notifikasi push"
-        onClick={handleToggle}
-        disabled={isDisabled}
-        className="shrink-0"
-      >
-        <div
-          className={`w-12 h-6 rounded-full transition-colors duration-200 flex items-center px-1 ${
-            state === "subscribed" ? "bg-brand-500" : "bg-surface-container-high"
-          } ${isDisabled ? "opacity-50 cursor-not-allowed" : ""}`}
+      {state === "subscribed" && (
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              const res = await fetch("/api/push/test", { method: "POST" });
+              if (res.ok) {
+                alert("Notifikasi uji coba berhasil dikirim! Periksa panel notifikasi HP Anda.");
+              } else {
+                alert("Gagal mengirim uji coba. Pastikan izin notifikasi aktif.");
+              }
+            } catch {
+              alert("Terjadi kesalahan koneksi.");
+            }
+          }}
+          className="h-10 px-4 rounded-[12px] bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs font-bold border border-brand-200 flex items-center justify-center gap-2 transition-colors"
         >
-          {state === "loading" ? (
-            <div className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
-          ) : (
-            <div
-              className={`w-4 h-4 rounded-full bg-white shadow transition-transform duration-200 ${
-                state === "subscribed" ? "translate-x-6" : "translate-x-0"
-              }`}
-            />
-          )}
-        </div>
-      </button>
+          <Icon name="send" className="text-[16px]" />
+          <span>Kirim Notifikasi Uji Coba ke Perangkat Ini</span>
+        </button>
+      )}
     </div>
   );
 }

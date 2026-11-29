@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import { ServiceWorkerRegistrar } from "@/components/mobile/service-worker-registrar";
+import { NotificationAutoManager } from "@/components/notification/notification-auto-manager";
 import { ToastProvider } from "@/components/toast";
 import { NavigationProgressProvider } from "@/components/ui/navigation-progress";
 import { AppShellClient } from "@/components/app-shell-client";
@@ -74,6 +75,7 @@ export default async function RootLayout({
         <ToastProvider>
           <NavigationProgressProvider>
             <ServiceWorkerRegistrar />
+            <NotificationAutoManager />
             {profile ? (
               // User sudah login - render dengan sidebar di desktop
               <AppShellClient

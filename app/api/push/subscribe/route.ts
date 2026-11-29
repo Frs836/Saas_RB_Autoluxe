@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { adminClient } from "@/lib/supabase/admin";
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,7 +16,8 @@ export async function POST(req: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const { data: profile } = await supabase
+    const db = adminClient();
+    const { data: profile } = await db
       .from("profiles")
       .select("id")
       .eq("auth_id", user.id)
@@ -23,8 +25,8 @@ export async function POST(req: NextRequest) {
 
     if (!profile) return NextResponse.json({ error: "Profile not found" }, { status: 404 });
 
-    // Upsert subscription
-    const { error } = await supabase
+    // Upsert subscription via adminClient untuk menjamin idempotensi di semua browser & APK
+    const { error } = await db
       .from("push_subscriptions")
       .upsert({
         profile_id: profile.id,
@@ -35,11 +37,15 @@ export async function POST(req: NextRequest) {
         last_used_at: new Date().toISOString(),
       }, { onConflict: "profile_id,endpoint" });
 
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) {
+      console.error("[push/subscribe] Upsert failed:", error);
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
 
-    return NextResponse.json({ ok: true });
-  } catch (e) {
-    return NextResponse.json({ error: "Server error" }, { status: 500 });
+    return NextResponse.json({ ok: true, profile_id: profile.id });
+  } catch (e: any) {
+    console.error("[push/subscribe] Error:", e);
+    return NextResponse.json({ error: e?.message || "Server error" }, { status: 500 });
   }
 }
 
@@ -50,14 +56,15 @@ export async function DELETE(req: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const { data: profile } = await supabase
+    const db = adminClient();
+    const { data: profile } = await db
       .from("profiles")
       .select("id")
       .eq("auth_id", user.id)
       .maybeSingle();
 
-    if (profile) {
-      await supabase
+    if (profile && endpoint) {
+      await db
         .from("push_subscriptions")
         .delete()
         .eq("profile_id", profile.id)
@@ -65,7 +72,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     return NextResponse.json({ ok: true });
-  } catch {
-    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  } catch (e: any) {
+    return NextResponse.json({ error: e?.message || "Server error" }, { status: 500 });
   }
 }

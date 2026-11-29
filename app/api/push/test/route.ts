@@ -1,37 +1,56 @@
 /**
- * Test endpoint: kirim push notification ke semua subscription milik user yang login.
- * Hanya aktif jika CRON_SECRET tersedia. Hapus setelah debugging selesai.
+ * Test endpoint: kirim push & in-app notification ke user yang sedang login.
+ * Membantu verifikasi apakah notifikasi PWA/APK dan lonceng in-app sudah aktif di perangkat.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { adminClient } from "@/lib/supabase/admin";
 import { sendPushToProfiles } from "@/lib/push";
 
-export async function GET(req: NextRequest) {
-  // Hanya bisa dipanggil dengan secret yang benar
-  const secret = req.nextUrl.searchParams.get("secret");
-  if (secret !== process.env.CRON_SECRET) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+export async function POST(req: NextRequest) {
+  try {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const db = adminClient();
+    const { data: profile } = await db
+      .from("profiles")
+      .select("id, full_name")
+      .eq("auth_id", user.id)
+      .maybeSingle();
+
+    if (!profile) return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+
+    const waktuStr = new Date().toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" }) + " WIB";
+    const title = "🔔 Uji Coba Notifikasi RB AUTOLUXE";
+    const body = `Halo ${profile.full_name}, notifikasi perangkat & sistem internal Anda berfungsi normal (${waktuStr}).`;
+
+    // 1. Masukkan ke tabel notifications (in-app notification)
+    await db.from("notifications").insert({
+      recipient_id: profile.id,
+      title,
+      body,
+      category: "urgent",
+      is_read: false,
+      payload: { type: "test_notification", timestamp: new Date().toISOString() },
+    });
+
+    // 2. Kirim Web Push ke perangkat
+    await sendPushToProfiles({
+      profileIds: [profile.id],
+      title,
+      body,
+      url: "/notifikasi",
+    });
+
+    return NextResponse.json({ ok: true, message: "Notifikasi uji coba berhasil dikirim" });
+  } catch (err: any) {
+    console.error("[push/test] Error:", err);
+    return NextResponse.json({ error: err?.message || "Server error" }, { status: 500 });
   }
+}
 
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Not logged in" }, { status: 401 });
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("id")
-    .eq("auth_id", user.id)
-    .maybeSingle();
-
-  if (!profile) return NextResponse.json({ error: "Profile not found" }, { status: 404 });
-
-  // Kirim test push
-  await sendPushToProfiles({
-    profileIds: [profile.id],
-    title: "✅ Test Push Berhasil",
-    body: "Notifikasi device berfungsi. Waktu: " + new Date().toLocaleTimeString("id-ID"),
-    url: "/dashboard",
-  });
-
-  return NextResponse.json({ ok: true, profileId: profile.id });
+export async function GET(req: NextRequest) {
+  return POST(req);
 }

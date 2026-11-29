@@ -57,37 +57,47 @@ const PAYMENT_LABELS: Record<string, string> = {
 export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
   const [waModalOpen, setWaModalOpen] = useState(false);
   const [phoneInput, setPhoneInput] = useState(data.customerPhone ?? "");
+  const [viewMode, setViewMode] = useState<"standard" | "svg">("svg");
 
   const handlePrint = () => {
     window.print();
   };
 
   const invoiceDate = data.paidAt || data.completedAt || data.createdAt;
-  const isWash =
-    data.servicePackage.toLowerCase().includes("wash") &&
-    !data.servicePackage.toLowerCase().includes("coating") &&
-    !data.servicePackage.toLowerCase().includes("polish");
+  const pkgLower = (data.servicePackage || "").toLowerCase();
 
-  const isCoatingOrPolish =
-    !isWash &&
-    (data.servicePackage.toLowerCase().includes("coating") ||
-      data.servicePackage.toLowerCase().includes("polish") ||
-      data.servicePackage.toLowerCase().includes("poles") ||
-      data.servicePackage.toLowerCase().includes("ceramic") ||
-      data.servicePackage.toLowerCase().includes("detailing") ||
+  // Khusus Coating saja yang mendapatkan Garansi Resmi dan Jadwal Maintenance Berkala
+  // Jasa lain (Wash, Polish / Poles, Detailing, Jamur Kaca, dll) TIDAK memiliki jadwal perawatan berkala & garansi
+  const isNonCoating =
+    pkgLower.includes("wash") ||
+    pkgLower.includes("cuci") ||
+    pkgLower.includes("polish") ||
+    pkgLower.includes("poles") ||
+    pkgLower.includes("detailing") ||
+    pkgLower.includes("interior") ||
+    pkgLower.includes("engine") ||
+    pkgLower.includes("jamur");
+
+  const isCoatingOnly =
+    !isNonCoating &&
+    (pkgLower.includes("coating") ||
+      pkgLower.includes("ceramic") ||
+      pkgLower.includes("graphene") ||
+      pkgLower.includes("liquid glass") ||
+      pkgLower.includes("nano") ||
       Boolean(data.warranty));
 
-  const m6 = isCoatingOrPolish
+  const m6 = isCoatingOnly
     ? data.maintenanceSchedules.find((s) => s.scheduleType === "6_month")
     : undefined;
-  const m12 = isCoatingOrPolish
+  const m12 = isCoatingOnly
     ? data.maintenanceSchedules.find((s) => s.scheduleType === "12_month")
     : undefined;
 
   // Format link WhatsApp draft invoice
   const shareUrl = typeof window !== "undefined" ? window.location.href : "";
   const waDraftMessage =
-    `*${isCoatingOrPolish ? "INVOICE & KARTU GARANSI RB AUTOLUXE" : "INVOICE PEMBAYARAN RB AUTOLUXE"}*\n\n` +
+    `*${isCoatingOnly ? "INVOICE & KARTU GARANSI RB AUTOLUXE" : "INVOICE PEMBAYARAN RB AUTOLUXE"}*\n\n` +
     `Halo Kak *${data.customerName || "Pelanggan"}*,\n` +
     `Terima kasih telah mempercayakan perawatan kendaraan Anda di RB AUTOLUXE.\n\n` +
     `📄 *No. Invoice:* ${data.invoiceNumber}\n` +
@@ -109,7 +119,7 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
   return (
     <div className="min-h-screen bg-surface-container-low pb-12 print:bg-white print:p-0 print:pb-0">
       {/* Top Action Bar - hidden when printing */}
-      <header className="sticky top-0 z-40 clay-nav px-4 py-3 flex items-center justify-between gap-3 print:hidden">
+      <header className="sticky top-0 z-40 clay-nav px-4 py-3 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div className="flex items-center gap-2">
           <Link
             href="/invoice"
@@ -128,7 +138,44 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Tab Toggle: Canvas SVG A4 vs Standar HTML */}
+        <div className="flex items-center bg-surface-container p-1 rounded-xl border border-border text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => setViewMode("svg")}
+            className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+              viewMode === "svg"
+                ? "bg-brand-600 text-white shadow-sm font-bold"
+                : "text-text-secondary hover:text-text-primary"
+            }`}
+          >
+            <Icon name="palette" className="text-[16px]" />
+            <span>Canvas SVG A4 (Figma)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("standard")}
+            className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+              viewMode === "standard"
+                ? "bg-brand-600 text-white shadow-sm font-bold"
+                : "text-text-secondary hover:text-text-primary"
+            }`}
+          >
+            <Icon name="article" className="text-[16px]" />
+            <span>Standar HTML</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <a
+            href={`/api/invoice/${data.orderId}/svg?download=1`}
+            download={`Invoice-${data.orderNumber}.svg`}
+            className="h-10 px-3.5 rounded-[8px] border border-border bg-surface hover:bg-surface-container text-text-primary font-body-bold text-caption flex items-center gap-1.5 transition-colors shadow-sm"
+            title="Unduh Vector SVG Asli A4"
+          >
+            <Icon name="download" className="text-[18px] text-brand-600" />
+            <span className="hidden md:inline">Unduh SVG A4</span>
+          </a>
           <button
             type="button"
             onClick={() => setWaModalOpen(true)}
@@ -148,8 +195,39 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
         </div>
       </header>
 
-      {/* Main Printable A4 Document Sheet */}
-      <main className="max-w-4xl mx-auto my-6 px-4 print:max-w-none print:m-0 print:p-0">
+      {/* Tampilan Canvas SVG A4 Resmi (Figma Template) */}
+      {viewMode === "svg" ? (
+        <main className="max-w-4xl mx-auto my-6 px-4 print:max-w-none print:m-0 print:p-0">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200/80 p-4 sm:p-8 flex flex-col items-center gap-4 print:p-0 print:shadow-none print:border-none print:rounded-none">
+            <div className="w-full flex items-center justify-between pb-3 border-b border-slate-100 text-xs text-slate-500 print:hidden">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Icon name="verified" className="text-[16px] text-emerald-600" />
+                Format Resmi Canvas A4 (Presisi Vector Figma 297x420)
+              </span>
+              <a
+                href={`/api/invoice/${data.orderId}/svg`}
+                target="_blank"
+                rel="noreferrer"
+                className="text-brand-600 hover:underline flex items-center gap-1 font-semibold"
+              >
+                Buka Tab Penuh
+                <Icon name="open_in_new" className="text-[14px]" />
+              </a>
+            </div>
+
+            {/* SVG Canvas Frame */}
+            <div className="w-full max-w-[210mm] aspect-[297/420] shadow-md border border-slate-200 rounded-[8px] overflow-hidden bg-white print:border-none print:shadow-none print:max-w-none print:aspect-auto">
+              <iframe
+                src={`/api/invoice/${data.orderId}/svg`}
+                title={`Invoice ${data.invoiceNumber}`}
+                className="w-full h-full border-0 print:w-[210mm] print:h-[297mm]"
+              />
+            </div>
+          </div>
+        </main>
+      ) : (
+        /* Main Printable A4 Document Sheet (Standar HTML) */
+        <main className="max-w-4xl mx-auto my-6 px-4 print:max-w-none print:m-0 print:p-0">
         <div className="bg-white rounded-[10px] shadow-lg border border-border p-6 sm:p-10 flex flex-col gap-6 print:rounded-none print:shadow-none print:border-none print:p-6 text-slate-800">
           {/* Header Workshop & Invoice Info */}
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-200 pb-6">
@@ -312,8 +390,8 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
             </div>
           ) : null}
 
-          {/* Periodic Maintenance Schedule Section (Bulan ke-6 & Bulan ke-12) */}
-          {isCoatingOrPolish ? (
+          {/* Periodic Maintenance Schedule Section (Bulan ke-6 & Bulan ke-12) — KHUSUS COATING */}
+          {isCoatingOnly ? (
             <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 sm:p-5 flex flex-col gap-3">
               <div className="flex items-center gap-2 text-indigo-900">
                 <Icon name="event_repeat" className="text-[22px] text-indigo-600" />
@@ -397,6 +475,7 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
           </div>
         </div>
       </main>
+      )}
 
       {/* Modal Kirim WhatsApp Draft */}
       {waModalOpen && (

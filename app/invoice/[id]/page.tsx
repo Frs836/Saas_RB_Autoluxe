@@ -127,14 +127,29 @@ async function renderInvoice(
     total: Number(i.quantity ?? 1) * Number(i.price ?? 0),
   }));
 
-  // Jika belum ada jadwal di tabel maintenance_schedules tapi ada completed_at, hitung dinamis
+  // Jika belum ada jadwal di tabel maintenance_schedules tapi ada completed_at, hitung dinamis (KHUSUS COATING)
+  const pkgLower = (order.service_package || "").toLowerCase();
+  const isNonCoatingService =
+    pkgLower.includes("wash") ||
+    pkgLower.includes("cuci") ||
+    pkgLower.includes("polish") ||
+    pkgLower.includes("poles") ||
+    pkgLower.includes("detailing") ||
+    pkgLower.includes("interior") ||
+    pkgLower.includes("engine") ||
+    pkgLower.includes("jamur");
+
+  const isCoatingPackage =
+    !isNonCoatingService &&
+    (pkgLower.includes("coating") ||
+      pkgLower.includes("ceramic") ||
+      pkgLower.includes("graphene") ||
+      pkgLower.includes("liquid glass") ||
+      pkgLower.includes("nano") ||
+      Boolean(warrantyRes.data));
+
   let schedules = schedulesRes.data ?? [];
-  if (
-    schedules.length === 0 &&
-    (order.service_package?.toLowerCase().includes("coating") ||
-      order.service_package?.toLowerCase().includes("polish") ||
-      warrantyRes.data)
-  ) {
+  if (schedules.length === 0 && isCoatingPackage) {
     const baseDate = new Date(order.completed_at || order.created_at);
     const d6 = new Date(baseDate);
     d6.setMonth(d6.getMonth() + 6);

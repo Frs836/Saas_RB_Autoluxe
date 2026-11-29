@@ -48,6 +48,10 @@ dev-users.json
 opencode.json
 .playwright-mcp/
 .kombai/
+.idea/
+tools/
+*.apk
+*.pptx
 .kiro/settings/
 
 # audit E2E

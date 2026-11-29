@@ -15,7 +15,7 @@
  * sudah berubah kepada pengguna.
  */
 
-const CACHE_NAME = "rba-shell-v3";  // bump → force SW update di semua device
+const CACHE_NAME = "rba-shell-v4";  // bump → force SW update di semua device
 const SHELL_ASSETS = ["/offline", "/manifest.json", "/rb-logo-new.png"];
 
 /*

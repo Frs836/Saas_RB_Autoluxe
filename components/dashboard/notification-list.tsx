@@ -28,6 +28,10 @@ const IKON_KATEGORI: Record<string, string> = {
   face: "face",
   account: "person",
   time_off: "event_busy",
+  urgent: "priority_high",
+  closing: "store",
+  maintenance: "build_circle",
+  reminder: "notifications_active",
 };
 
 const LABEL_KATEGORI: Record<string, string> = {
@@ -38,6 +42,10 @@ const LABEL_KATEGORI: Record<string, string> = {
   face: "Wajah",
   account: "Akun",
   time_off: "Izin",
+  urgent: "Urgent",
+  closing: "Jam Tutup",
+  maintenance: "Perawatan",
+  reminder: "Pengingat",
 };
 
 /** Mengubah waktu ISO menjadi keterangan relatif, hanya untuk sisi klien. */

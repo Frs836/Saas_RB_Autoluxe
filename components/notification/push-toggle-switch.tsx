@@ -107,7 +107,45 @@ export function PushToggleSwitch() {
     } catch { setState("unsubscribed"); }
   }
 
-  if (state === "unsupported") return null;
+  if (state === "unsupported") {
+    return (
+      <div className="flex flex-col gap-2">
+        <div className="bg-surface rounded-[20px] p-4 clay-card border border-white/80 flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+            <Icon name="notifications_active" className="text-[22px]" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <span className="font-body-bold text-body-bold text-text-primary block">
+              Notifikasi Perangkat &amp; Aplikasi
+            </span>
+            <span className="font-caption text-caption text-text-muted block">
+              Notifikasi aktif via Realtime WebSocket &amp; Banner Peringatan.
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              const res = await fetch("/api/push/test", { method: "POST" });
+              if (res.ok) {
+                alert("Notifikasi uji coba berhasil dikirim! Silakan periksa daftar notifikasi.");
+                window.location.reload();
+              } else {
+                alert("Gagal mengirim uji coba.");
+              }
+            } catch {
+              alert("Terjadi kesalahan koneksi.");
+            }
+          }}
+          className="h-10 px-4 rounded-[12px] bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs font-bold border border-brand-200 flex items-center justify-center gap-2 transition-colors"
+        >
+          <Icon name="send" className="text-[16px]" />
+          <span>Kirim Notifikasi Uji Coba ke Akun Ini</span>
+        </button>
+      </div>
+    );
+  }
 
   const iconName =
     state === "loading"      ? "notifications" :

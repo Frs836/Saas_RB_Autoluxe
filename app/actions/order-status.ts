@@ -78,13 +78,11 @@ export async function applyOrderStatusAction(
   revalidatePath("/pos/orders");
   revalidatePath(`/pos/orders/${orderId}`);
 
-  // Kirim push notification secara async - tidak boleh crash action
-  void (async () => {
-    try {
-      const { order_number, license_plate, branch_id, teamIds } =
-        await getOrderInfo(orderId);
-      if (!branch_id) return;
-
+  // Kirim push notification dengan await agar tidak terpotong Vercel Serverless
+  try {
+    const { order_number, license_plate, branch_id, teamIds } =
+      await getOrderInfo(orderId);
+    if (branch_id) {
       if (status === "in_progress" && prevStatus === "queued") {
         // A) Order mulai dikerjakan
         const managerIds = await getNotifTargets(branch_id, [
@@ -96,9 +94,9 @@ export async function applyOrderStatusAction(
         if (targets.length > 0) {
           await sendPushToProfiles({
             profileIds: targets,
-            title: "Order Mulai Dikerjakan",
+            title: "🔧 Order Mulai Dikerjakan",
             body: `Order ${order_number} - ${license_plate} mulai dikerjakan.`,
-            url: "/pos/orders",
+            url: `/pos/orders/${orderId}`,
           });
         }
       } else if (status === "in_progress" && prevStatus === "qc_review") {
@@ -106,13 +104,29 @@ export async function applyOrderStatusAction(
         if (teamIds.length > 0) {
           await sendPushToProfiles({
             profileIds: teamIds,
-            title: "QC Ditolak - Perlu Perbaikan",
-            body: `Order ${order_number} dikembalikan untuk perbaikan. Periksa temuan QC.`,
-            url: "/pos/orders",
+            title: "⚠️ QC Ditolak - Perlu Perbaikan",
+            body: `Order ${order_number} (${license_plate}) dikembalikan untuk perbaikan. Periksa temuan QC.`,
+            url: `/pos/orders/${orderId}`,
+          });
+        }
+      } else if (status === "qc_review") {
+        // C) Masuk tahap QC Review
+        const qcTargets = await getNotifTargets(branch_id, [
+          "owner",
+          "manager",
+          "admin_kasir",
+          "kepala_karyawan",
+        ]);
+        if (qcTargets.length > 0) {
+          await sendPushToProfiles({
+            profileIds: qcTargets,
+            title: `🔍 Siap QC: ${order_number}`,
+            body: `Unit ${license_plate} selesai dikerjakan dan menunggu pemeriksaan QC.`,
+            url: `/pos/orders/${orderId}`,
           });
         }
       } else if (status === "completed") {
-        // C) Order selesai (wash langsung selesai atau QC lulus)
+        // D) Order selesai (wash langsung selesai atau QC lulus)
         const financeIds = await getNotifTargets(branch_id, [
           "owner",
           "manager",
@@ -122,16 +136,16 @@ export async function applyOrderStatusAction(
         if (financeIds.length > 0) {
           await sendPushToProfiles({
             profileIds: financeIds,
-            title: "Order Selesai",
+            title: "✅ Order Selesai",
             body: `Order ${order_number} - ${license_plate} selesai dikerjakan.`,
-            url: "/pos/orders",
+            url: `/pos/orders/${orderId}`,
           });
         }
       }
-    } catch (err) {
-      console.error("[push] applyOrderStatusAction notification failed:", err);
     }
-  })();
+  } catch (err) {
+    console.error("[push] applyOrderStatusAction notification failed:", err);
+  }
 
   return { ok: true };
 }
@@ -155,6 +169,26 @@ export async function advanceHandoverAction(
   revalidatePath("/pos/orders");
   revalidatePath(`/pos/orders/${orderId}`);
 
+  try {
+    const { order_number, license_plate, branch_id } = await getOrderInfo(orderId);
+    if (branch_id) {
+      const targets = await getNotifTargets(branch_id, ["owner", "manager", "admin_kasir"]);
+      if (targets.length > 0) {
+        const isHandedOver = next === "diserahkan";
+        await sendPushToProfiles({
+          profileIds: targets,
+          title: isHandedOver ? `🚘 Unit Diserahkan: ${order_number}` : `📦 Siap Diambil: ${order_number}`,
+          body: isHandedOver
+            ? `Kendaraan ${license_plate} telah diserahkan kepada pelanggan.`
+            : `Kendaraan ${license_plate} siap diambil pelanggan.`,
+          url: `/pos/orders/${orderId}`,
+        });
+      }
+    }
+  } catch (err) {
+    console.error("[push] advanceHandoverAction notification failed:", err);
+  }
+
   return { ok: true };
 }
 
@@ -177,29 +211,27 @@ export async function startOrderWorkAction(
 
   revalidatePath("/pos/orders");
 
-  void (async () => {
-    try {
-      const { order_number, license_plate, branch_id } = await getOrderInfo(orderId);
-      if (!branch_id) return;
-
-      const managerIds = await getNotifTargets(branch_id, [
+  try {
+    const { order_number, license_plate, branch_id } = await getOrderInfo(orderId);
+    if (branch_id) {
+      const targets = await getNotifTargets(branch_id, [
         "owner",
         "manager",
         "admin_kasir",
+        "finance",
       ]);
-      const targets = Array.from(new Set([...managerIds, ...teamIds]));
       if (targets.length > 0) {
         await sendPushToProfiles({
           profileIds: targets,
-          title: "Order Mulai Dikerjakan",
+          title: "🔧 Order Mulai Dikerjakan",
           body: `Order ${order_number} - ${license_plate} mulai dikerjakan.`,
-          url: "/pos/orders",
+          url: `/pos/orders/${orderId}`,
         });
       }
-    } catch (err) {
-      console.error("[push] startOrderWorkAction notification failed:", err);
     }
-  })();
+  } catch (err) {
+    console.error("[push] startOrderWorkAction notification failed:", err);
+  }
 
   return { ok: true };
 }
@@ -226,11 +258,9 @@ export async function settleOrderPaymentAction(
   revalidatePath("/pos/orders");
   revalidatePath(`/pos/orders/${orderId}`);
 
-  void (async () => {
-    try {
-      const { order_number, license_plate, branch_id } = await getOrderInfo(orderId);
-      if (!branch_id) return;
-
+  try {
+    const { order_number, license_plate, branch_id } = await getOrderInfo(orderId);
+    if (branch_id) {
       const targets = await getNotifTargets(branch_id, [
         "owner",
         "manager",
@@ -240,17 +270,51 @@ export async function settleOrderPaymentAction(
       if (targets.length > 0) {
         await sendPushToProfiles({
           profileIds: targets,
-          title: "Order Selesai & Dibayar",
+          title: "💰 Order Selesai & Dibayar",
           body: `Order ${order_number} - ${license_plate} selesai. Pembayaran berhasil.`,
-          url: "/pos/orders",
+          url: `/pos/orders/${orderId}`,
         });
       }
-    } catch (err) {
-      console.error("[push] settleOrderPaymentAction notification failed:", err);
     }
-  })();
+  } catch (err) {
+    console.error("[push] settleOrderPaymentAction notification failed:", err);
+  }
 
   return { ok: true };
+}
+
+/**
+ * Kirim push saat pembayaran DP / Pelunasan dicatat di Kas.
+ */
+export async function notifyOrderPaymentAction(
+  orderId: string,
+  paymentType: "dp" | "pelunasan" | "full",
+  amount: number,
+  paymentMethod: string,
+): Promise<void> {
+  try {
+    const { order_number, license_plate, branch_id } = await getOrderInfo(orderId);
+    if (!branch_id) return;
+
+    const targets = await getNotifTargets(branch_id, [
+      "owner",
+      "manager",
+      "admin_kasir",
+      "finance",
+    ]);
+    if (targets.length === 0) return;
+
+    const label = paymentType === "dp" ? "DP" : paymentType === "pelunasan" ? "Pelunasan" : "Pembayaran Lunas";
+    const nominal = new Intl.NumberFormat("id-ID").format(amount);
+    await sendPushToProfiles({
+      profileIds: targets,
+      title: `💰 ${label} Diterima`,
+      body: `Order ${order_number} (${license_plate}) menerima ${label} Rp ${nominal} via ${paymentMethod.toUpperCase()}.`,
+      url: `/invoice/${orderId}`,
+    });
+  } catch (err) {
+    console.error("[push] notifyOrderPaymentAction failed:", err);
+  }
 }
 
 /**
@@ -270,6 +334,23 @@ export async function cancelOrderAction(
   if (rpcErr) return { ok: false, message: rpcErr.message };
 
   revalidatePath("/pos/orders");
+
+  try {
+    const { order_number, license_plate, branch_id } = await getOrderInfo(orderId);
+    if (branch_id) {
+      const targets = await getNotifTargets(branch_id, ["owner", "manager", "admin_kasir"]);
+      if (targets.length > 0) {
+        await sendPushToProfiles({
+          profileIds: targets,
+          title: `❌ Order Dibatalkan: ${order_number}`,
+          body: `Order ${order_number} (${license_plate}) dibatalkan. Alasan: ${reason || "-"}.`,
+          url: "/pos/orders",
+        });
+      }
+    }
+  } catch (err) {
+    console.error("[push] cancelOrderAction failed:", err);
+  }
 
   return { ok: true };
 }

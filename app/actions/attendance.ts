@@ -33,14 +33,11 @@ export async function attendanceCheckInAction(
   revalidatePath("/absensi");
   revalidatePath("/rekap");
 
-  void (async () => {
-    try {
-      // Ambil profil pemanggil untuk nama dan branch_id
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) return;
-
+  try {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (user) {
       const db = adminClient();
       const { data: profile } = await db
         .from("profiles")
@@ -48,24 +45,24 @@ export async function attendanceCheckInAction(
         .eq("auth_id", user.id)
         .maybeSingle();
 
-      if (!profile?.branch_id) return;
+      if (profile?.branch_id) {
+        const employeeName = (profile.full_name as string) ?? "Karyawan";
+        const branchId = profile.branch_id as string;
 
-      const employeeName = (profile.full_name as string) ?? "Karyawan";
-      const branchId = profile.branch_id as string;
-
-      const targets = await getNotifTargets(branchId, ["owner", "manager"]);
-      if (targets.length > 0) {
-        await sendPushToProfiles({
-          profileIds: targets,
-          title: "Absensi Masuk",
-          body: `${employeeName} telah melakukan absensi masuk.`,
-          url: "/rekap",
-        });
+        const targets = await getNotifTargets(branchId, ["owner", "manager"]);
+        if (targets.length > 0) {
+          await sendPushToProfiles({
+            profileIds: targets,
+            title: "Absensi Masuk",
+            body: `${employeeName} telah melakukan absensi masuk.`,
+            url: "/rekap",
+          });
+        }
       }
-    } catch (err) {
-      console.error("[push] attendanceCheckInAction notification failed:", err);
     }
-  })();
+  } catch (err) {
+    console.error("[push] attendanceCheckInAction notification failed:", err);
+  }
 
   return { ok: true };
 }

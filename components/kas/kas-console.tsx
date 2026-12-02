@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useSingleFlight } from "@/lib/use-single-flight";
 import { Modal } from '@/components/ui/modal';
 import { Icon } from "@/components/ui/icon";
+import { notifyOrderPaymentAction } from "@/app/actions/order-status";
 
 
 type PettyCashRow = {
@@ -277,6 +278,12 @@ export function KasConsole({
     });
     setPayLoading(false);
     if (error) { setPayError(error.message); return; }
+    void notifyOrderPaymentAction(
+      paymentModal.id,
+      payType as 'dp' | 'pelunasan' | 'full',
+      amount,
+      payMethod,
+    );
     setPaymentModal(null);
     setPayAmount('');
     router.refresh();

@@ -6,6 +6,9 @@ import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
 import { formatDateWib, formatRupiah, formatTimeWib } from "@/lib/format";
 import { sizeLabel, whatsappLink, type VehicleSize } from "@/lib/pos";
+import { isCapacitorNative } from "@/lib/capacitor-notifications";
+import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
+import { Share } from "@capacitor/share";
 
 export type InvoicePaymentItem = {
   id: string;
@@ -70,6 +73,7 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
   const [waModalOpen, setWaModalOpen] = useState(false);
   const [phoneInput, setPhoneInput] = useState(data.customerPhone ?? "");
   const [viewMode, setViewMode] = useState<"standard" | "svg">("svg");
+  const [downloading, setDownloading] = useState(false);
   const svgIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const dpPayment = data.payments.find((p) => p.paymentType === "dp");
@@ -100,7 +104,35 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
     ? dpPayment?.paymentMethod || data.paymentMethod
     : pelunasanPayments[pelunasanPayments.length - 1]?.paymentMethod || data.paymentMethod;
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
+    const stageQuery = isDpView ? "dp" : "pelunasan";
+    const jobName = `Invoice-${data.orderNumber}-${isDpView ? "DP" : "Final"}`;
+
+    if (isCapacitorNative()) {
+      const bridge = (window as unknown as {
+        AndroidPrintBridge?: {
+          printHtml: (html: string, jobName: string) => void;
+          printCurrentPage: (jobName: string) => void;
+        };
+      }).AndroidPrintBridge;
+
+      if (bridge) {
+        if (viewMode === "svg") {
+          try {
+            const res = await fetch(`/api/invoice/${data.orderId}/svg?stage=${stageQuery}`);
+            const svgText = await res.text();
+            const html = `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>@page{size:A4;margin:0}html,body{margin:0;padding:0;width:100%;background:#fff}svg{display:block;width:100%;height:auto}</style></head><body>${svgText}</body></html>`;
+            bridge.printHtml(html, jobName);
+            return;
+          } catch (err) {
+            console.error("[Invoice] native SVG print error:", err);
+          }
+        }
+        bridge.printCurrentPage(jobName);
+        return;
+      }
+    }
+
     if (viewMode === "svg" && svgIframeRef.current?.contentWindow) {
       try {
         svgIframeRef.current.contentWindow.focus();
@@ -111,6 +143,45 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
       }
     }
     window.print();
+  };
+
+  const handleDownloadSvg = async () => {
+    const stageQuery = isDpView ? "dp" : "pelunasan";
+    const fileName = `Invoice-${data.orderNumber}-${isDpView ? "DP" : "Final"}.svg`;
+    const svgUrl = `/api/invoice/${data.orderId}/svg?stage=${stageQuery}`;
+
+    if (isCapacitorNative()) {
+      setDownloading(true);
+      try {
+        const res = await fetch(svgUrl);
+        const svgText = await res.text();
+        const saved = await Filesystem.writeFile({
+          path: fileName,
+          data: svgText,
+          directory: Directory.Cache,
+          encoding: Encoding.UTF8,
+        });
+        await Share.share({
+          title: fileName,
+          text: `Invoice ${data.invoiceNumber} - RB AUTOLUXE`,
+          url: saved.uri,
+          dialogTitle: "Simpan atau Bagikan Invoice SVG",
+        });
+      } catch (err) {
+        console.error("[Invoice] native download/share error:", err);
+        alert("Gagal menyimpan file di perangkat. Silakan coba Cetak / Simpan PDF.");
+      } finally {
+        setDownloading(false);
+      }
+      return;
+    }
+
+    const a = document.createElement("a");
+    a.href = `${svgUrl}&download=1`;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   };
 
   const invoiceDate = isDpView
@@ -266,15 +337,16 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <a
-            href={`/api/invoice/${data.orderId}/svg?download=1&stage=${isDpView ? "dp" : "pelunasan"}`}
-            download={`Invoice-${data.orderNumber}-${isDpView ? "DP" : "Final"}.svg`}
-            className="h-10 px-3.5 rounded-[8px] border border-border bg-surface hover:bg-surface-container text-text-primary font-body-bold text-caption flex items-center gap-1.5 transition-colors shadow-sm"
-            title="Unduh Vector SVG Asli A4"
+          <button
+            type="button"
+            onClick={handleDownloadSvg}
+            disabled={downloading}
+            className="h-10 px-3.5 rounded-[8px] border border-border bg-surface hover:bg-surface-container text-text-primary font-body-bold text-caption flex items-center gap-1.5 transition-colors shadow-sm disabled:opacity-50"
+            title="Unduh / Bagikan Vector SVG A4"
           >
             <Icon name="download" className="text-[18px] text-brand-600" />
-            <span className="hidden md:inline">Unduh SVG A4</span>
-          </a>
+            <span className="hidden md:inline">{downloading ? "Menyiapkan..." : "Unduh SVG A4"}</span>
+          </button>
           <button
             type="button"
             onClick={() => setWaModalOpen(true)}

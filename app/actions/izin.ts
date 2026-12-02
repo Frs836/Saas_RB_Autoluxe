@@ -33,13 +33,11 @@ export async function submitTimeOffAction(
 
   revalidatePath("/izin");
 
-  void (async () => {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) return;
-
+  try {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (user) {
       const db = adminClient();
       const { data: profile } = await db
         .from("profiles")
@@ -47,24 +45,24 @@ export async function submitTimeOffAction(
         .eq("auth_id", user.id)
         .maybeSingle();
 
-      if (!profile?.branch_id) return;
+      if (profile?.branch_id) {
+        const employeeName = (profile.full_name as string) ?? "Karyawan";
+        const branchId = profile.branch_id as string;
 
-      const employeeName = (profile.full_name as string) ?? "Karyawan";
-      const branchId = profile.branch_id as string;
-
-      const targets = await getNotifTargets(branchId, ["owner", "manager"]);
-      if (targets.length > 0) {
-        await sendPushToProfiles({
-          profileIds: targets,
-          title: "Pengajuan Izin Baru",
-          body: `${employeeName} mengajukan izin/cuti. Menunggu persetujuan.`,
-          url: "/izin",
-        });
+        const targets = await getNotifTargets(branchId, ["owner", "manager"]);
+        if (targets.length > 0) {
+          await sendPushToProfiles({
+            profileIds: targets,
+            title: "Pengajuan Izin Baru",
+            body: `${employeeName} mengajukan izin/cuti. Menunggu persetujuan.`,
+            url: "/izin",
+          });
+        }
       }
-    } catch (err) {
-      console.error("[push] submitTimeOffAction notification failed:", err);
     }
-  })();
+  } catch (err) {
+    console.error("[push] submitTimeOffAction notification failed:", err);
+  }
 
   return { ok: true };
 }
@@ -83,19 +81,16 @@ export async function decideTimeOffAction(
 
   revalidatePath("/izin");
 
-  void (async () => {
-    try {
-      // Ambil profile_id pemohon dari request
-      const db = adminClient();
-      const { data: req } = await db
-        .from("time_off_requests")
-        .select("profile_id")
-        .eq("id", requestId)
-        .maybeSingle();
+  try {
+    const db = adminClient();
+    const { data: req } = await db
+      .from("time_off_requests")
+      .select("profile_id")
+      .eq("id", requestId)
+      .maybeSingle();
 
-      const profileId = req?.profile_id as string | null;
-      if (!profileId) return;
-
+    const profileId = req?.profile_id as string | null;
+    if (profileId) {
       const title =
         decision === "approved" ? "Izin Disetujui" : "Izin Ditolak";
       const body =
@@ -109,10 +104,10 @@ export async function decideTimeOffAction(
         body,
         url: "/izin",
       });
-    } catch (err) {
-      console.error("[push] decideTimeOffAction notification failed:", err);
     }
-  })();
+  } catch (err) {
+    console.error("[push] decideTimeOffAction notification failed:", err);
+  }
 
   return { ok: true };
 }

@@ -1,28 +1,95 @@
 package com.rbautoluxe.app;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private WebView printWebViewRef;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         // Minta izin POST_NOTIFICATIONS otomatis pada Android 13+ (API 33+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) 
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                     != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(
-                    this, 
-                    new String[]{Manifest.permission.POST_NOTIFICATIONS}, 
+                    this,
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
                     101
                 );
             }
+        }
+
+        // Bridge native PrintManager agar Cetak / Simpan PDF berfungsi di dalam APK WebView
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().addJavascriptInterface(new AndroidPrintBridge(), "AndroidPrintBridge");
+        }
+    }
+
+    private class AndroidPrintBridge {
+        @JavascriptInterface
+        public void printHtml(final String htmlContent, final String jobName) {
+            runOnUiThread(() -> {
+                WebView printWebView = new WebView(MainActivity.this);
+                printWebView.getSettings().setJavaScriptEnabled(false);
+                printWebView.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                        if (printManager != null) {
+                            PrintAttributes attrs = new PrintAttributes.Builder()
+                                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                                .build();
+                            printManager.print(
+                                jobName,
+                                view.createPrintDocumentAdapter(jobName),
+                                attrs
+                            );
+                        }
+                        printWebViewRef = null;
+                    }
+                });
+                printWebViewRef = printWebView;
+                printWebView.loadDataWithBaseURL(
+                    "https://rb-autoluxe.vercel.app",
+                    htmlContent,
+                    "text/html",
+                    "UTF-8",
+                    null
+                );
+            });
+        }
+
+        @JavascriptInterface
+        public void printCurrentPage(final String jobName) {
+            runOnUiThread(() -> {
+                if (bridge != null && bridge.getWebView() != null) {
+                    PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                    if (printManager != null) {
+                        PrintAttributes attrs = new PrintAttributes.Builder()
+                            .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                            .build();
+                        printManager.print(
+                            jobName,
+                            bridge.getWebView().createPrintDocumentAdapter(jobName),
+                            attrs
+                        );
+                    }
+                }
+            });
         }
     }
 }

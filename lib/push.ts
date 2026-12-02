@@ -210,14 +210,28 @@ export async function sendPushToProfiles({
 
 /**
  * Ambil profile_id semua staf yang perlu dapat notifikasi per cabang.
+ * Menyertakan owner/maintainer lintas cabang (branch_id IS NULL) jika role diminta.
  */
 export async function getNotifTargets(branchId: string, roles: Role[]): Promise<string[]> {
   const db = adminClient();
-  const { data } = await db
+  const { data: branchStaff } = await db
     .from("profiles")
     .select("id")
     .eq("branch_id", branchId)
     .eq("is_active", true)
     .in("role", roles);
-  return (data ?? []).map((p) => p.id);
+
+  const globalRoles = roles.filter((r) => r === "owner" || r === "maintainer" || r === "manager" || r === "finance");
+  let globalIds: string[] = [];
+  if (globalRoles.length > 0) {
+    const { data: globalStaff } = await db
+      .from("profiles")
+      .select("id")
+      .is("branch_id", null)
+      .eq("is_active", true)
+      .in("role", globalRoles);
+    globalIds = (globalStaff ?? []).map((p) => p.id);
+  }
+
+  return Array.from(new Set([...(branchStaff ?? []).map((p) => p.id), ...globalIds]));
 }

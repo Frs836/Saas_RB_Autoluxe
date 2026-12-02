@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { adminClient } from "@/lib/supabase/admin";
 import type { Database } from "@/lib/supabase/database.types";
 import { sendPushToProfiles, getNotifTargets } from "@/lib/push";
 
@@ -71,19 +72,33 @@ export async function createPosOrder(
         .eq("auth_id", user.id)
         .maybeSingle();
 
-      const branchId = (actorProfile?.branch_id as string | null) ?? null;
+      const branchId =
+        (order.branch_id as string | null) ??
+        (actorProfile?.branch_id as string | null) ??
+        null;
       if (branchId) {
-        // Notif ke manager/owner/kasir (info order baru)
         const adminIds = await getNotifTargets(branchId, ["owner", "admin_kasir", "manager", "finance"]);
-        // Notif ke karyawan/teknisi (ada antrian baru perlu dikerjakan)
         const staffIds = await getNotifTargets(branchId, ["karyawan", "kepala_karyawan"]);
         const allTargets = Array.from(new Set([...adminIds, ...staffIds]));
         if (allTargets.length > 0) {
+          const title = "🚗 Order Baru Masuk";
+          const body = `Order ${order.order_number} - ${params.p_license_plate} (${params.p_service_package}) menunggu pengerjaan.`;
+          const db = adminClient();
+          await db.from("notifications").insert(
+            allTargets.map((pid) => ({
+              recipient_id: pid,
+              title,
+              body,
+              category: "order",
+              is_read: false,
+              payload: { order_id: order.id, order_number: order.order_number, type: "order_created" },
+            })),
+          );
           await sendPushToProfiles({
             profileIds: allTargets,
-            title: "🚗 Order Baru Masuk",
-            body: `Order ${order.order_number} - ${params.p_license_plate} (${params.p_service_package}) menunggu pengerjaan.`,
-            url: "/pos/orders",
+            title,
+            body,
+            url: `/pos/orders/${order.id}`,
           });
         }
       }

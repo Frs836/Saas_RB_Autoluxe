@@ -49,38 +49,35 @@ export async function confirmStockClaimAction(
 
   revalidatePath("/stok");
 
-  void (async () => {
-    try {
-      if (!claim?.item_id) return;
-
-      // Baca stok terbaru setelah konfirmasi
+  try {
+    if (claim?.item_id) {
       const { data: item } = await db
         .from("inventory_items")
         .select("item_name, current_stock, branch_id")
         .eq("id", claim.item_id as string)
         .maybeSingle();
 
-      if (!item) return;
-
-      const currentStock = Number(item.current_stock ?? 0);
-      if (currentStock >= 5) return; // Tidak perlu notif
-
-      const branchId = (item.branch_id as string) ?? (await getActorBranchId());
-      if (!branchId) return;
-
-      const targets = await getNotifTargets(branchId, ["owner", "manager"]);
-      if (targets.length > 0) {
-        await sendPushToProfiles({
-          profileIds: targets,
-          title: "Stok Menipis",
-          body: `Stok ${item.item_name} tersisa ${currentStock} unit. Segera lakukan restock.`,
-          url: "/stok",
-        });
+      if (item) {
+        const currentStock = Number(item.current_stock ?? 0);
+        if (currentStock < 5) {
+          const branchId = (item.branch_id as string) ?? (await getActorBranchId());
+          if (branchId) {
+            const targets = await getNotifTargets(branchId, ["owner", "manager"]);
+            if (targets.length > 0) {
+              await sendPushToProfiles({
+                profileIds: targets,
+                title: "Stok Menipis",
+                body: `Stok ${item.item_name} tersisa ${currentStock} unit. Segera lakukan restock.`,
+                url: "/stok",
+              });
+            }
+          }
+        }
       }
-    } catch (err) {
-      console.error("[push] confirmStockClaimAction notification failed:", err);
     }
-  })();
+  } catch (err) {
+    console.error("[push] confirmStockClaimAction notification failed:", err);
+  }
 
   return { ok: true };
 }

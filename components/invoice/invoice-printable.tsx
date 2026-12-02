@@ -7,6 +7,15 @@ import { Modal } from "@/components/ui/modal";
 import { formatDateWib, formatRupiah, formatTimeWib } from "@/lib/format";
 import { sizeLabel, whatsappLink, type VehicleSize } from "@/lib/pos";
 
+export type InvoicePaymentItem = {
+  id: string;
+  amount: number;
+  paymentMethod: string;
+  paymentType: "dp" | "pelunasan" | "full" | string;
+  createdAt: string;
+  note?: string | null;
+};
+
 export type PrintableInvoiceData = {
   orderId: string;
   orderNumber: string;
@@ -18,6 +27,9 @@ export type PrintableInvoiceData = {
   paymentState: string;
   paymentMethod: string;
   totalPrice: number;
+  paidAmount: number;
+  payments: InvoicePaymentItem[];
+  initialStage?: "dp" | "pelunasan";
   customerName: string;
   customerPhone?: string | null;
   licensePlate: string;
@@ -57,13 +69,43 @@ const PAYMENT_LABELS: Record<string, string> = {
 export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
   const [waModalOpen, setWaModalOpen] = useState(false);
   const [phoneInput, setPhoneInput] = useState(data.customerPhone ?? "");
-  const [viewMode, setViewMode] = useState<"standard" | "svg">("svg");
+  const [viewMode, setViewMode] = useState<"standard" | "svg">("standard");
+
+  const dpPayment = data.payments.find((p) => p.paymentType === "dp");
+  const pelunasanPayments = data.payments.filter((p) => p.paymentType !== "dp");
+  const dpAmount = dpPayment
+    ? dpPayment.amount
+    : data.paymentState === "partial"
+      ? data.paidAmount
+      : 0;
+  const hasDpHistory = dpAmount > 0;
+
+  const defaultStage: "dp" | "pelunasan" =
+    data.initialStage ?? (data.paymentState === "partial" ? "dp" : "pelunasan");
+  const [stage, setStage] = useState<"dp" | "pelunasan">(defaultStage);
+
+  const isDpView = stage === "dp" || data.paymentState === "partial";
+  const isPaid = !isDpView && data.paymentState === "paid";
+  const pelunasanAmount = isPaid
+    ? Math.max(0, data.totalPrice - dpAmount)
+    : pelunasanPayments.reduce((s, p) => s + p.amount, 0);
+  const balanceDue = isDpView
+    ? Math.max(0, data.totalPrice - dpAmount)
+    : isPaid
+      ? 0
+      : Math.max(0, data.totalPrice - data.paidAmount);
+
+  const activePaymentMethod = isDpView
+    ? dpPayment?.paymentMethod || data.paymentMethod
+    : pelunasanPayments[pelunasanPayments.length - 1]?.paymentMethod || data.paymentMethod;
 
   const handlePrint = () => {
     window.print();
   };
 
-  const invoiceDate = data.paidAt || data.completedAt || data.createdAt;
+  const invoiceDate = isDpView
+    ? dpPayment?.createdAt || data.createdAt
+    : data.paidAt || data.completedAt || data.createdAt;
   const pkgLower = (data.servicePackage || "").toLowerCase();
 
   // Khusus Coating saja yang mendapatkan Garansi Resmi dan Jadwal Maintenance Berkala
@@ -96,25 +138,42 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
 
   // Format link WhatsApp draft invoice
   const shareUrl = typeof window !== "undefined" ? window.location.href : "";
+  const waHeader = isDpView
+    ? "INVOICE UANG MUKA (DP) RB AUTOLUXE"
+    : isCoatingOnly && isPaid
+      ? "INVOICE PELUNASAN & KARTU GARANSI RB AUTOLUXE"
+      : isPaid
+        ? "INVOICE PELUNASAN RB AUTOLUXE"
+        : "TAGIHAN PEMBAYARAN RB AUTOLUXE";
+
   const waDraftMessage =
-    `*${isCoatingOnly ? "INVOICE & KARTU GARANSI RB AUTOLUXE" : "INVOICE PEMBAYARAN RB AUTOLUXE"}*\n\n` +
+    `*${waHeader}*\n\n` +
     `Halo Kak *${data.customerName || "Pelanggan"}*,\n` +
     `Terima kasih telah mempercayakan perawatan kendaraan Anda di RB AUTOLUXE.\n\n` +
     `📄 *No. Invoice:* ${data.invoiceNumber}\n` +
     `🚗 *Kendaraan:* ${data.vehicleModel} (${data.licensePlate})\n` +
     `💎 *Paket Layanan:* ${data.servicePackage}\n` +
-    `💰 *Total Pembayaran:* ${formatRupiah(data.totalPrice)} *(LUNAS)*\n` +
-    (data.warranty
+    `💵 *Total Harga:* ${formatRupiah(data.totalPrice)}\n` +
+    (isDpView
+      ? `✅ *DP Dibayar:* ${formatRupiah(dpAmount)}\n` +
+        `⏳ *Sisa Pelunasan:* ${formatRupiah(balanceDue)}\n`
+      : isPaid
+        ? (dpAmount > 0
+            ? `✅ *DP Awal:* ${formatRupiah(dpAmount)}\n✅ *Pelunasan:* ${formatRupiah(pelunasanAmount)}\n`
+            : "") +
+          `💰 *Status:* *LUNAS*\n`
+        : `⏳ *Sisa Tagihan:* ${formatRupiah(balanceDue)}\n`) +
+    (!isDpView && isPaid && data.warranty
       ? `🛡️ *Kode Garansi:* ${data.warranty.warrantyCode}\n` +
         `📅 *Masa Garansi:* ${formatDateWib(data.warranty.startDate)} s/d ${formatDateWib(data.warranty.endDate)}\n`
       : "") +
-    (m6
+    (!isDpView && isPaid && m6
       ? `\n⏰ *Jadwal Perawatan Berkala:*\n` +
         `• *Bulan ke-6:* ${formatDateWib(m6.dueDate)}\n` +
         (m12 ? `• *Bulan ke-12 (1 Thn):* ${formatDateWib(m12.dueDate)}\n` : "")
       : "") +
     `\nBuka invoice resmi: ${shareUrl}\n\n` +
-    `RB AUTOLUXE - Premium Detailing & Paint Protection`;
+    `RB AUTOLUXE - Premium Automotive Care`;
 
   return (
     <div className="min-h-screen bg-surface-container-low pb-12 print:bg-white print:p-0 print:pb-0">
@@ -138,38 +197,68 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
           </div>
         </div>
 
-        {/* Tab Toggle: Canvas SVG A4 vs Standar HTML */}
-        <div className="flex items-center bg-surface-container p-1 rounded-xl border border-border text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => setViewMode("svg")}
-            className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
-              viewMode === "svg"
-                ? "bg-brand-600 text-white shadow-sm font-bold"
-                : "text-text-secondary hover:text-text-primary"
-            }`}
-          >
-            <Icon name="palette" className="text-[16px]" />
-            <span>Canvas SVG A4 (Figma)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("standard")}
-            className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
-              viewMode === "standard"
-                ? "bg-brand-600 text-white shadow-sm font-bold"
-                : "text-text-secondary hover:text-text-primary"
-            }`}
-          >
-            <Icon name="article" className="text-[16px]" />
-            <span>Standar HTML</span>
-          </button>
+        {/* Tab Toggle: Tahap Invoice (DP vs Pelunasan) jika punya riwayat DP & sudah lunas */}
+        <div className="flex items-center gap-2 flex-wrap">
+          {data.paymentState === "paid" && hasDpHistory && (
+            <div className="flex items-center bg-amber-50 p-1 rounded-xl border border-amber-200 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setStage("dp")}
+                className={`px-2.5 py-1.5 rounded-lg transition-all ${
+                  stage === "dp"
+                    ? "bg-amber-600 text-white shadow-sm font-bold"
+                    : "text-amber-800 hover:bg-amber-100"
+                }`}
+              >
+                Nota DP (Masuk)
+              </button>
+              <button
+                type="button"
+                onClick={() => setStage("pelunasan")}
+                className={`px-2.5 py-1.5 rounded-lg transition-all ${
+                  stage === "pelunasan"
+                    ? "bg-emerald-600 text-white shadow-sm font-bold"
+                    : "text-emerald-800 hover:bg-emerald-100"
+                }`}
+              >
+                Invoice Pelunasan
+              </button>
+            </div>
+          )}
+
+          {/* Tab Toggle: Standar HTML vs Canvas SVG A4 */}
+          <div className="flex items-center bg-surface-container p-1 rounded-xl border border-border text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setViewMode("standard")}
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+                viewMode === "standard"
+                  ? "bg-brand-600 text-white shadow-sm font-bold"
+                  : "text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              <Icon name="article" className="text-[16px]" />
+              <span>Kop Surat A4</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("svg")}
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+                viewMode === "svg"
+                  ? "bg-brand-600 text-white shadow-sm font-bold"
+                  : "text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              <Icon name="palette" className="text-[16px]" />
+              <span>Canvas SVG</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           <a
-            href={`/api/invoice/${data.orderId}/svg?download=1`}
-            download={`Invoice-${data.orderNumber}.svg`}
+            href={`/api/invoice/${data.orderId}/svg?download=1&stage=${isDpView ? "dp" : "pelunasan"}`}
+            download={`Invoice-${data.orderNumber}-${isDpView ? "DP" : "Final"}.svg`}
             className="h-10 px-3.5 rounded-[8px] border border-border bg-surface hover:bg-surface-container text-text-primary font-body-bold text-caption flex items-center gap-1.5 transition-colors shadow-sm"
             title="Unduh Vector SVG Asli A4"
           >
@@ -205,7 +294,7 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
                 Format Resmi Canvas A4 (Presisi Vector Figma 297x420)
               </span>
               <a
-                href={`/api/invoice/${data.orderId}/svg`}
+                href={`/api/invoice/${data.orderId}/svg?stage=${isDpView ? "dp" : "pelunasan"}`}
                 target="_blank"
                 rel="noreferrer"
                 className="text-brand-600 hover:underline flex items-center gap-1 font-semibold"
@@ -218,7 +307,7 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
             {/* SVG Canvas Frame */}
             <div className="w-full max-w-[210mm] aspect-[297/420] shadow-md border border-slate-200 rounded-[8px] overflow-hidden bg-white print:border-none print:shadow-none print:max-w-none print:aspect-auto">
               <iframe
-                src={`/api/invoice/${data.orderId}/svg`}
+                src={`/api/invoice/${data.orderId}/svg?stage=${isDpView ? "dp" : "pelunasan"}`}
                 title={`Invoice ${data.invoiceNumber}`}
                 className="w-full h-full border-0 print:w-[210mm] print:h-[297mm]"
               />
@@ -226,40 +315,75 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
           </div>
         </main>
       ) : (
-        /* Main Printable A4 Document Sheet (Standar HTML) */
+        /* Main Printable A4 Document Sheet (Kop Surat Resmi RB Autoluxe) */
         <main className="max-w-4xl mx-auto my-6 px-4 print:max-w-none print:m-0 print:p-0">
-        <div className="bg-white rounded-[10px] shadow-lg border border-border p-6 sm:p-10 flex flex-col gap-6 print:rounded-none print:shadow-none print:border-none print:p-6 text-slate-800">
-          {/* Header Workshop & Invoice Info */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-200 pb-6">
-            <div className="flex items-center gap-3.5">
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-brand-900 via-brand-700 to-indigo-600 text-white flex items-center justify-center shadow-md print:shadow-none shrink-0">
-                <span className="font-headline-1 font-black text-2xl tracking-tighter">RB</span>
+        <div className="bg-white rounded-[10px] shadow-lg border border-border p-6 sm:p-10 flex flex-col gap-6 print:rounded-none print:shadow-none print:border-none print:p-6 text-slate-800 [print-color-adjust:exact]">
+          {/* Header Kop Surat Resmi RB Autoluxe */}
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              {/* Kiri: Logo RB Resmi + Alamat + Hotline + Instagram */}
+              <div className="flex flex-col gap-1.5">
+                <img
+                  src="/templates/rba-logo.svg"
+                  alt="RB Auto Luxe"
+                  className="h-11 sm:h-12 w-auto object-contain object-left"
+                />
+                <div className="flex flex-col gap-0.5 text-[11px] text-slate-600 mt-1">
+                  <p className="font-bold text-slate-800 uppercase tracking-wide">
+                    {data.branchName}
+                    {data.branchAddress ? ` — ${data.branchAddress}` : " — Jl. Palangkaraya, Tugu, Kec. Cimanggis, Depok"}
+                  </p>
+                  <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-medium text-slate-600">
+                    <span>
+                      <strong className="text-slate-800">Hotline:</strong> 0813 2150 0974
+                    </span>
+                    <span className="text-slate-300">|</span>
+                    <span>
+                      <strong className="text-slate-800">Instagram:</strong> @rbautoluxe
+                    </span>
+                  </p>
+                </div>
               </div>
-              <div>
-                <h2 className="font-headline-1 text-xl sm:text-2xl font-black tracking-tight text-slate-900 uppercase">
-                  RB Autoluxe
-                </h2>
-                <p className="text-xs font-semibold text-brand-700 uppercase tracking-wider">
-                  Automotive Detailing &amp; Paint Protection
+
+              {/* Kanan: Judul Jenis Invoice + Status + Nomor + Tanggal */}
+              <div className="text-left sm:text-right flex flex-col sm:items-end gap-1">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-extrabold uppercase tracking-wider [print-color-adjust:exact] ${
+                    isDpView
+                      ? "bg-amber-50 text-amber-800 border-amber-300"
+                      : isPaid
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-300"
+                        : "bg-rose-50 text-rose-700 border-rose-300"
+                  }`}
+                >
+                  <Icon
+                    name={isDpView ? "payments" : isPaid ? "task_alt" : "pending"}
+                    className="text-[14px]"
+                  />
+                  {isDpView ? "UANG MUKA (DP)" : isPaid ? "LUNAS / PAID" : "BELUM LUNAS"}
+                </span>
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-brand-700 mt-0.5">
+                  {isDpView
+                    ? "INVOICE DP / TANDA MASUK"
+                    : isPaid && hasDpHistory
+                      ? "INVOICE PELUNASAN"
+                      : isPaid
+                        ? "INVOICE PEMBAYARAN"
+                        : "TAGIHAN PEMBAYARAN"}
                 </p>
-                <p className="text-xs text-slate-500 mt-0.5 max-w-sm">
-                  {data.branchName}
-                  {data.branchAddress ? ` · ${data.branchAddress}` : ""}
+                <p className="text-lg font-black tracking-tight text-slate-900">
+                  {data.invoiceNumber}
+                </p>
+                <p className="text-xs text-slate-500">
+                  Tanggal: {formatDateWib(invoiceDate)} · {formatTimeWib(invoiceDate)} WIB
                 </p>
               </div>
             </div>
 
-            <div className="text-left sm:text-right flex flex-col sm:items-end">
-              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold uppercase tracking-wider mb-1">
-                <Icon name="task_alt" className="text-[14px]" />
-                Lunas / Paid
-              </span>
-              <p className="text-lg font-black tracking-tight text-slate-900">
-                {data.invoiceNumber}
-              </p>
-              <p className="text-xs text-slate-500">
-                Tanggal: {formatDateWib(invoiceDate)} · {formatTimeWib(invoiceDate)} WIB
-              </p>
+            {/* Garis Kop Surat Luxury Double-Tone */}
+            <div className="flex flex-col gap-[3px]">
+              <div className="h-[3px] w-full bg-slate-900 rounded-full [print-color-adjust:exact]" />
+              <div className="h-[1.5px] w-full bg-brand-600 rounded-full [print-color-adjust:exact]" />
             </div>
           </div>
 
@@ -351,24 +475,87 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
                 </tbody>
                 <tfoot className="bg-slate-50/80 border-t border-slate-200 text-sm">
                   <tr>
-                    <td colSpan={2} className="py-3 px-4 text-xs text-slate-500">
-                      Metode Pembayaran:{" "}
-                      <span className="font-semibold text-slate-800">
-                        {PAYMENT_LABELS[data.paymentMethod] ?? data.paymentMethod}
-                      </span>
+                    <td colSpan={2} rowSpan={isDpView || hasDpHistory ? 3 : 1} className="py-3 px-4 text-xs text-slate-500 align-top">
+                      <div>
+                        Metode Pembayaran:{" "}
+                        <span className="font-semibold text-slate-800">
+                          {PAYMENT_LABELS[activePaymentMethod] ?? activePaymentMethod}
+                        </span>
+                      </div>
+                      {hasDpHistory && (
+                        <div className="mt-1.5 text-[11px] text-slate-500 space-y-0.5">
+                          {dpPayment && (
+                            <p>
+                              • DP ({PAYMENT_LABELS[dpPayment.paymentMethod] ?? dpPayment.paymentMethod}):{" "}
+                              <span className="font-semibold text-slate-700">{formatRupiah(dpPayment.amount)}</span>{" "}
+                              ({formatDateWib(dpPayment.createdAt)})
+                            </p>
+                          )}
+                          {!isDpView && pelunasanPayments.map((p) => (
+                            <p key={p.id}>
+                              • Pelunasan ({PAYMENT_LABELS[p.paymentMethod] ?? p.paymentMethod}):{" "}
+                              <span className="font-semibold text-slate-700">{formatRupiah(p.amount)}</span>{" "}
+                              ({formatDateWib(p.createdAt)})
+                            </p>
+                          ))}
+                        </div>
+                      )}
                     </td>
-                    <td className="py-3 px-4 text-right font-bold text-slate-700">Total Akhir</td>
-                    <td className="py-3 px-4 text-right text-base font-black text-brand-700">
+                    <td className="py-2.5 px-4 text-right font-semibold text-slate-600">
+                      Total Harga Paket
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-bold text-slate-900 tabular-nums">
                       {formatRupiah(data.totalPrice)}
                     </td>
                   </tr>
+
+                  {(isDpView || hasDpHistory) && (
+                    <tr>
+                      <td className="py-2 px-4 text-right font-semibold text-emerald-700">
+                        {isDpView ? "Uang Muka (DP) Dibayar" : "DP Awal Masuk"}
+                      </td>
+                      <td className="py-2 px-4 text-right font-bold text-emerald-700 tabular-nums">
+                        {isDpView ? `- ${formatRupiah(dpAmount)}` : formatRupiah(dpAmount)}
+                      </td>
+                    </tr>
+                  )}
+
+                  {isDpView ? (
+                    <tr className="border-t border-slate-200 bg-amber-50/70 [print-color-adjust:exact]">
+                      <td className="py-3 px-4 text-right font-black text-amber-900">
+                        Sisa Tagihan (Pelunasan)
+                      </td>
+                      <td className="py-3 px-4 text-right text-base font-black text-amber-700 tabular-nums">
+                        {formatRupiah(balanceDue)}
+                      </td>
+                    </tr>
+                  ) : hasDpHistory ? (
+                    <tr className="border-t border-slate-200 bg-emerald-50/60 [print-color-adjust:exact]">
+                      <td className="py-3 px-4 text-right font-black text-emerald-900">
+                        {isPaid ? "Pelunasan Dibayar (LUNAS)" : "Sisa Tagihan"}
+                      </td>
+                      <td className="py-3 px-4 text-right text-base font-black text-emerald-700 tabular-nums">
+                        {isPaid ? formatRupiah(pelunasanAmount) : formatRupiah(balanceDue)}
+                      </td>
+                    </tr>
+                  ) : null}
                 </tfoot>
               </table>
             </div>
           </div>
 
-          {/* Official Warranty Certificate Box (Jika ada garansi atau layanan coating) */}
-          {data.warranty ? (
+          {/* Info Garansi saat masih DP */}
+          {isCoatingOnly && (isDpView || !isPaid) ? (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 flex items-start gap-3">
+              <Icon name="verified_user" className="text-[20px] text-amber-600 shrink-0 mt-0.5" />
+              <p className="text-xs text-amber-900 leading-relaxed">
+                <strong>Catatan Garansi Coating:</strong> Sertifikat Garansi Resmi &amp; Jadwal Perawatan Berkala (6 &amp; 12 Bulan) akan diterbitkan otomatis pada <strong>Invoice Pelunasan</strong> setelah pengerjaan selesai dan pembayaran lunas 100%.
+              </p>
+            </div>
+          ) : null}
+
+          {/* Official Warranty Certificate Box (HANYA jika sudah Lunas & paket Coating) */}
+          {!isDpView && isPaid && isCoatingOnly && data.warranty ? (
             <div className="rounded-2xl border-2 border-emerald-300 bg-gradient-to-r from-emerald-50/90 via-teal-50/60 to-emerald-50/90 p-4 sm:p-5 flex flex-col gap-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-2 text-emerald-800">
@@ -390,8 +577,8 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
             </div>
           ) : null}
 
-          {/* Periodic Maintenance Schedule Section (Bulan ke-6 & Bulan ke-12) — KHUSUS COATING */}
-          {isCoatingOnly ? (
+          {/* Periodic Maintenance Schedule Section (Bulan ke-6 & Bulan ke-12) — KHUSUS COATING & LUNAS */}
+          {!isDpView && isPaid && isCoatingOnly ? (
             <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 sm:p-5 flex flex-col gap-3">
               <div className="flex items-center gap-2 text-indigo-900">
                 <Icon name="event_repeat" className="text-[22px] text-indigo-600" />
@@ -443,14 +630,26 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
           <div className="border-t border-slate-200 pt-6 mt-2 flex flex-col sm:flex-row items-end justify-between gap-6 text-xs text-slate-500">
             <div className="max-w-md flex flex-col gap-1">
               <span className="font-bold text-slate-700 uppercase tracking-wider text-[10px]">
-                Ketentuan Layanan &amp; Garansi
+                {isCoatingOnly ? "Ketentuan Layanan & Garansi Coating" : "Ketentuan Layanan Workshop"}
               </span>
               <p className="text-[11px] leading-relaxed text-slate-500">
-                1. Garansi mencakup pengelupasan lapisan coating dan penurunan signifikan efek tolak air (hydrophobic).
-                <br />
-                2. Hindari mencuci kendaraan dengan sampo cuci piring/deterjen keras atau spons kasar.
-                <br />
-                3. Invoice digital ini merupakan bukti bayar sah workshop resmi RB Autoluxe.
+                {isCoatingOnly ? (
+                  <>
+                    1. Garansi mencakup pengelupasan lapisan coating dan penurunan signifikan efek tolak air (hydrophobic).
+                    <br />
+                    2. Hindari mencuci kendaraan dengan sampo cuci piring/deterjen keras atau spons kasar.
+                    <br />
+                    3. Invoice digital ini merupakan bukti pembayaran sah workshop resmi RB Autoluxe.
+                  </>
+                ) : (
+                  <>
+                    1. Harap periksa kondisi kendaraan bersama petugas sebelum meninggalkan area workshop.
+                    <br />
+                    2. Barang berharga di dalam kendaraan menjadi tanggung jawab pemilik kendaraan.
+                    <br />
+                    3. Invoice digital ini merupakan bukti pembayaran sah workshop resmi RB Autoluxe.
+                  </>
+                )}
               </p>
             </div>
 

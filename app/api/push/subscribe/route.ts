@@ -4,11 +4,18 @@ import { adminClient } from "@/lib/supabase/admin";
 
 export async function POST(req: NextRequest) {
   try {
-    const { subscription } = await req.json() as {
-      subscription: { endpoint: string; keys: { p256dh: string; auth: string } };
+    const body = (await req.json()) as {
+      subscription?: { endpoint: string; keys: { p256dh: string; auth: string } };
+      fcmToken?: string;
     };
 
-    if (!subscription?.endpoint) {
+    const endpoint = body.fcmToken
+      ? `fcm://${body.fcmToken.trim()}`
+      : body.subscription?.endpoint;
+    const p256dh = body.fcmToken ? "fcm" : body.subscription?.keys?.p256dh ?? "";
+    const auth = body.fcmToken ? "fcm" : body.subscription?.keys?.auth ?? "";
+
+    if (!endpoint) {
       return NextResponse.json({ error: "Invalid subscription" }, { status: 400 });
     }
 
@@ -30,9 +37,9 @@ export async function POST(req: NextRequest) {
       .from("push_subscriptions")
       .upsert({
         profile_id: profile.id,
-        endpoint:   subscription.endpoint,
-        p256dh:     subscription.keys.p256dh,
-        auth:       subscription.keys.auth,
+        endpoint,
+        p256dh,
+        auth,
         user_agent: req.headers.get("user-agent") ?? undefined,
         last_used_at: new Date().toISOString(),
       }, { onConflict: "profile_id,endpoint" });
@@ -51,7 +58,8 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const { endpoint } = await req.json() as { endpoint: string };
+    const body = (await req.json()) as { endpoint?: string; fcmToken?: string };
+    const endpoint = body.fcmToken ? `fcm://${body.fcmToken.trim()}` : body.endpoint;
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

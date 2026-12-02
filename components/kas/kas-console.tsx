@@ -990,6 +990,16 @@ export function KasConsole({
                 <p className="font-caption text-caption text-danger-text">{payError}</p>
               )}
 
+              <div className="flex flex-col gap-2 pt-1">
+                <a
+                  href={`/invoice/${paymentModal.id}`}
+                  className="w-full h-11 rounded-xl bg-brand-50 border border-brand-200 text-brand-700 font-caption text-caption font-bold flex items-center justify-center gap-1.5 hover:bg-brand-100 transition-colors"
+                >
+                  <Icon name="description" className="text-[18px]" />
+                  <span>{paymentModal.paidAmount > 0 ? "Cetak Invoice DP / Pelunasan A4" : "Lihat / Cetak Invoice A4"}</span>
+                </a>
+              </div>
+
               <div className="flex gap-3 pt-1">
                 <button
                   type="button"

@@ -14,6 +14,7 @@ export type SvgInvoiceData = {
   orderId: string;
   orderNumber: string;
   invoiceNumber: string;
+  invoiceStageLabel?: string;
   createdAt: string;
   paidAt?: string | null;
   completedAt?: string | null;
@@ -102,9 +103,10 @@ export function generateInvoiceSvg(data: SvgInvoiceData): string {
     dateFormatted = new Date().toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
   }
 
-  // 1. Ganti Header "Nama Pemilik" dengan Nomor Invoice Resmi
+  // 1. Ganti Header "Nama Pemilik" dengan Nomor Invoice Resmi & Stage Label
   const invoiceNoText = `<g id="dynamic-invoice-no">
     <text x="36.5" y="40.5" font-family="'Montserrat', sans-serif" font-size="4.2" font-weight="800" fill="#0284C7">${escapeXml(data.invoiceNumber || data.orderNumber)}</text>
+    ${data.invoiceStageLabel ? `<text x="146.5" y="46.5" font-family="'Montserrat', sans-serif" font-size="3.6" font-weight="800" fill="${data.balanceDue === 0 ? "#059669" : "#D97706"}">${escapeXml(data.invoiceStageLabel)}</text>` : ""}
   </g>`;
   svg = replacePathById(svg, "Nama Pemilik", invoiceNoText);
 
@@ -171,7 +173,9 @@ export function generateInvoiceSvg(data: SvgInvoiceData): string {
 
   const totalDueSvg = `<text x="240" y="337.5" text-anchor="end" font-family="'Montserrat', sans-serif" font-size="4.5" font-weight="700" fill="#111827">${formatRupiah(totalDueVal)}</text>`;
   const dpSvg = `<text x="240" y="347.5" text-anchor="end" font-family="'Montserrat', sans-serif" font-size="4.5" font-weight="600" fill="#059669">${formatRupiah(dpVal)}</text>`;
-  const balanceDueSvg = `<text x="240" y="363.5" text-anchor="end" font-family="'Montserrat', sans-serif" font-size="4.8" font-weight="800" fill="#0284C7">${formatRupiah(balanceDueVal)}</text>`;
+  const balanceText = balanceDueVal === 0 ? "Rp 0 (LUNAS)" : formatRupiah(balanceDueVal);
+  const balanceColor = balanceDueVal === 0 ? "#059669" : "#D97706";
+  const balanceDueSvg = `<text x="240" y="363.5" text-anchor="end" font-family="'Montserrat', sans-serif" font-size="4.6" font-weight="800" fill="${balanceColor}">${balanceText}</text>`;
 
   svg = replacePathById(svg, "Rp 3.000.000_2", totalDueSvg);
   svg = replacePathById(svg, "Rp 500.000", dpSvg);

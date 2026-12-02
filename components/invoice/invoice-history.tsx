@@ -209,14 +209,16 @@ export function InvoiceHistory({
                 className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] border font-caption text-caption shrink-0 ${
                   row.paymentState === "paid"
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                    : "bg-amber-50 text-amber-700 border-amber-200"
+                    : row.paymentState === "partial"
+                      ? "bg-sky-50 text-sky-700 border-sky-200"
+                      : "bg-amber-50 text-amber-700 border-amber-200"
                 }`}
               >
                 <Icon
-                  name={row.paymentState === "paid" ? "task_alt" : "pending"}
+                  name={row.paymentState === "paid" ? "task_alt" : row.paymentState === "partial" ? "payments" : "pending"}
                   className="text-[14px]"
                 />
-                {row.paymentState === "paid" ? "Lunas" : "Belum Lunas"}
+                {row.paymentState === "paid" ? "Lunas" : row.paymentState === "partial" ? "DP / Sebagian" : "Belum Lunas"}
               </span>
             </div>
 

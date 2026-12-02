@@ -54,6 +54,7 @@ type Props = {
 };
 
 type OrderResult = {
+  orderId: string;
   orderNumber: string;
   trackingToken: string;
   total: number;
@@ -358,6 +359,7 @@ export function PosConsole({
       });
 
       setResult({
+        orderId: order.id as string,
         orderNumber: order.order_number as string,
         trackingToken: order.tracking_token as string,
         total: Number(order.total_price ?? total),
@@ -527,6 +529,17 @@ export function PosConsole({
               <ThermalPrintButton receipt={result.thermal} />
             </div>
           ) : null}
+          <Link
+            href={`/invoice/${result.orderId}`}
+            className="w-full py-4 lg:py-2.5 rounded-2xl lg:rounded-xl bg-brand-700 hover:bg-brand-800 text-white font-body-bold text-body-bold flex items-center justify-center gap-2 transition-colors shadow-sm"
+          >
+            <Icon name="description" className="text-[22px]" />
+            {result.paymentState === "dp"
+              ? "Cetak Invoice DP (Tanda Masuk)"
+              : result.paymentState === "paid"
+                ? "Cetak Invoice Pembayaran A4"
+                : "Lihat Tagihan Invoice A4"}
+          </Link>
           <Link
             href="/pos/orders"
             className="w-full py-4 lg:py-2.5 rounded-2xl lg:rounded-xl bg-primary text-white font-body-bold text-body-bold flex items-center justify-center gap-2 transition-transform"

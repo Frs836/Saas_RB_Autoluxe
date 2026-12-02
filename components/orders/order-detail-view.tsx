@@ -890,16 +890,17 @@ export function OrderDetailView({
           </div>
 
           <div className="flex gap-2 flex-wrap">
-            {!serviceCategory.startsWith("wash") &&
-            (order.status !== "queued" || order.paymentState === "paid") && (
-              <Link
-                href={`/invoice/${order.id}`}
-                className="min-h-[44px] px-3 py-2 rounded-[8px] bg-primary hover:bg-primary-hover text-white font-caption text-caption flex items-center gap-1 transition-colors duration-150"
-              >
-                <Icon name="description" className="text-[16px]" />
-                {hasWarranty || warranty ? "Invoice & Garansi PDF" : "Invoice PDF"}
-              </Link>
-            )}
+            <Link
+              href={`/invoice/${order.id}`}
+              className="min-h-[44px] px-3 py-2 rounded-[8px] bg-primary hover:bg-primary-hover text-white font-caption text-caption flex items-center gap-1 transition-colors duration-150"
+            >
+              <Icon name="description" className="text-[16px]" />
+              {order.paymentState === "partial"
+                ? "Cetak Invoice DP"
+                : order.paymentState === "paid" && (hasWarranty || warranty)
+                  ? "Invoice & Garansi PDF"
+                  : "Invoice PDF"}
+            </Link>
             <a
               href={trackUrl}
               target="_blank"

@@ -4,6 +4,13 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/ui/icon";
+import {
+  isCapacitorNative,
+  ensureAndroidNotificationChannel,
+  checkNativeNotificationPermission,
+  requestAndRegisterNativeNotifications,
+  showNativeLocalNotification,
+} from "@/lib/capacitor-notifications";
 
 type PushState = "unsupported" | "loading" | "denied" | "granted" | "prompt";
 
@@ -69,9 +76,36 @@ export function NotificationAutoManager() {
   const [isSubscribing, setIsSubscribing] = useState(false);
   const profileIdRef = useRef<string | null>(null);
 
-  // 1. Sinkronisasi Push Subscription
+  // 1. Sinkronisasi Push Subscription (APK Native + Web PWA)
   const syncPushSubscription = useCallback(async () => {
-    if (typeof window === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+    if (typeof window === "undefined") return;
+
+    if (isCapacitorNative()) {
+      await ensureAndroidNotificationChannel();
+      const perm = await checkNativeNotificationPermission();
+      if (perm === "denied") {
+        setPushState("denied");
+        return;
+      }
+      if (perm === "prompt") {
+        setPushState("prompt");
+        return;
+      }
+
+      setPushState("granted");
+      const { fcmToken } = await requestAndRegisterNativeNotifications();
+      if (fcmToken) {
+        localStorage.setItem("rba_apk_fcm_token", fcmToken);
+        await fetch("/api/push/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fcmToken }),
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
       setPushState("unsupported");
       return;
     }
@@ -127,6 +161,30 @@ export function NotificationAutoManager() {
   const handleEnableNotification = async () => {
     setIsSubscribing(true);
     try {
+      if (isCapacitorNative()) {
+        const { granted, fcmToken } = await requestAndRegisterNativeNotifications();
+        if (!granted) {
+          setPushState("denied");
+          toast.gagal("Izin Notifikasi Ditolak", "Aktifkan izin notifikasi di Pengaturan HP > Aplikasi > RB AUTOLUXE.");
+          setIsSubscribing(false);
+          return;
+        }
+        localStorage.setItem("rba_apk_notif_enabled", "1");
+        if (fcmToken) {
+          localStorage.setItem("rba_apk_fcm_token", fcmToken);
+          await fetch("/api/push/subscribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fcmToken }),
+          });
+        }
+        setPushState("granted");
+        toast.sukses("Notifikasi APK Aktif!", "Anda akan menerima pengingat jam tutup, deadline order, dan jadwal perawatan.");
+        playChime();
+        setIsSubscribing(false);
+        return;
+      }
+
       if (typeof window === "undefined" || !("Notification" in window)) {
         toast.gagal("Perangkat Tidak Mendukung", "Browser atau APK ini tidak mendukung notifikasi push.");
         setIsSubscribing(false);
@@ -231,8 +289,9 @@ export function NotificationAutoManager() {
               playChime();
               toast.ingat(row.title, row.body);
 
-              // Tampilkan notifikasi sistem jika di background tab
-              if (
+              if (isCapacitorNative()) {
+                void showNativeLocalNotification(row.title, row.body, "/notifikasi");
+              } else if (
                 typeof window !== "undefined" &&
                 "Notification" in window &&
                 Notification.permission === "granted" &&

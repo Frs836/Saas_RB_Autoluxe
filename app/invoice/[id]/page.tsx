@@ -19,17 +19,24 @@ export async function generateMetadata({
 
 export default async function InvoiceDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ stage?: string }>;
 }) {
   const { id } = await params;
+  const resolvedSearch = searchParams ? await searchParams : {};
+  const stageParam =
+    resolvedSearch?.stage === "dp" || resolvedSearch?.stage === "pelunasan"
+      ? resolvedSearch.stage
+      : undefined;
   const supabase = await createClient();
 
   // Cari order berdasarkan id, atau invoice_number, atau order_number
   let orderQuery = supabase
     .from("orders")
     .select(
-      "id, order_number, branch_id, customer_name, customer_phone, license_plate, vehicle_model, vehicle_size, service_package, total_price, payment_method, payment_state, status, tracking_token, created_at, completed_at, paid_at",
+      "id, order_number, branch_id, customer_name, customer_phone, license_plate, vehicle_model, vehicle_size, service_package, total_price, paid_amount, payment_method, payment_state, status, tracking_token, created_at, completed_at, paid_at",
     );
 
   // Jika UUID
@@ -60,19 +67,19 @@ export default async function InvoiceDetailPage({
         const { data: ord } = await supabase
           .from("orders")
           .select(
-            "id, order_number, branch_id, customer_name, customer_phone, license_plate, vehicle_model, vehicle_size, service_package, total_price, payment_method, payment_state, status, tracking_token, created_at, completed_at, paid_at",
+            "id, order_number, branch_id, customer_name, customer_phone, license_plate, vehicle_model, vehicle_size, service_package, total_price, paid_amount, payment_method, payment_state, status, tracking_token, created_at, completed_at, paid_at",
           )
           .eq("id", inv.order_id)
           .maybeSingle();
         if (ord) {
-          return renderInvoice(ord, supabase);
+          return renderInvoice(ord, supabase, stageParam);
         }
       }
     }
     notFound();
   }
 
-  return renderInvoice(order, supabase);
+  return renderInvoice(order, supabase, stageParam);
 }
 
 async function renderInvoice(
@@ -87,6 +94,7 @@ async function renderInvoice(
     vehicle_size: string | null;
     service_package: string;
     total_price: number;
+    paid_amount?: number | null;
     payment_method: string | null;
     payment_state: string;
     status: string;
@@ -96,8 +104,9 @@ async function renderInvoice(
     paid_at: string | null;
   },
   supabase: any,
+  stageParam?: "dp" | "pelunasan",
 ) {
-  const [branchRes, itemsRes, warrantyRes, schedulesRes] = await Promise.all([
+  const [branchRes, itemsRes, warrantyRes, schedulesRes, paymentsRes] = await Promise.all([
     supabase
       .from("branches")
       .select("branch_name, address")
@@ -118,6 +127,11 @@ async function renderInvoice(
       .select("id, schedule_type, due_date, status, notes")
       .eq("order_id", order.id)
       .order("due_date", { ascending: true }),
+    supabase
+      .from("order_payments")
+      .select("id, amount, payment_method, payment_type, created_at, note")
+      .eq("order_id", order.id)
+      .order("created_at", { ascending: true }),
   ]);
 
   const items = (itemsRes.data ?? []).map((i: any) => ({
@@ -184,6 +198,21 @@ async function renderInvoice(
     }));
   }
 
+  const payments = (paymentsRes.data ?? []).map((p: any) => ({
+    id: p.id as string,
+    amount: Number(p.amount ?? 0),
+    paymentMethod: (p.payment_method as string) ?? "cash",
+    paymentType: (p.payment_type as "dp" | "pelunasan" | "full") ?? "full",
+    createdAt: p.created_at as string,
+    note: (p.note as string | null) ?? null,
+  }));
+
+  const totalPrice = Number(order.total_price ?? 0);
+  const paidAmount =
+    order.payment_state === "paid"
+      ? totalPrice
+      : Number(order.paid_amount ?? payments.reduce((sum: number, p: any) => sum + p.amount, 0));
+
   const invoiceData: PrintableInvoiceData = {
     orderId: order.id,
     orderNumber: order.order_number,
@@ -194,7 +223,10 @@ async function renderInvoice(
     status: order.status,
     paymentState: order.payment_state,
     paymentMethod: order.payment_method ?? "cash",
-    totalPrice: Number(order.total_price ?? 0),
+    totalPrice,
+    paidAmount,
+    payments,
+    initialStage: stageParam,
     customerName: order.customer_name ?? "Pelanggan",
     customerPhone: order.customer_phone,
     licensePlate: order.license_plate,

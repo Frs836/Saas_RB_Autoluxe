@@ -52,6 +52,7 @@ opencode.json
 tools/
 *.apk
 *.pptx
+android/app/google-services.json
 .kiro/settings/
 
 # audit E2E

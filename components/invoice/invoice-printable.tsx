@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
@@ -69,7 +69,8 @@ const PAYMENT_LABELS: Record<string, string> = {
 export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
   const [waModalOpen, setWaModalOpen] = useState(false);
   const [phoneInput, setPhoneInput] = useState(data.customerPhone ?? "");
-  const [viewMode, setViewMode] = useState<"standard" | "svg">("standard");
+  const [viewMode, setViewMode] = useState<"standard" | "svg">("svg");
+  const svgIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const dpPayment = data.payments.find((p) => p.paymentType === "dp");
   const pelunasanPayments = data.payments.filter((p) => p.paymentType !== "dp");
@@ -100,6 +101,15 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
     : pelunasanPayments[pelunasanPayments.length - 1]?.paymentMethod || data.paymentMethod;
 
   const handlePrint = () => {
+    if (viewMode === "svg" && svgIframeRef.current?.contentWindow) {
+      try {
+        svgIframeRef.current.contentWindow.focus();
+        svgIframeRef.current.contentWindow.print();
+        return;
+      } catch {
+        // fallback ke window.print()
+      }
+    }
     window.print();
   };
 
@@ -307,6 +317,7 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
             {/* SVG Canvas Frame */}
             <div className="w-full max-w-[210mm] aspect-[297/420] shadow-md border border-slate-200 rounded-[8px] overflow-hidden bg-white print:border-none print:shadow-none print:max-w-none print:aspect-auto">
               <iframe
+                ref={svgIframeRef}
                 src={`/api/invoice/${data.orderId}/svg?stage=${isDpView ? "dp" : "pelunasan"}`}
                 title={`Invoice ${data.invoiceNumber}`}
                 className="w-full h-full border-0 print:w-[210mm] print:h-[297mm]"

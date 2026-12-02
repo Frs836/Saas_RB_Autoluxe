@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/cron/urgent-alerts",
-      "schedule": "*/15 * * * *"
+      "schedule": "0 9 * * *"
     },
     {
       "path": "/api/cron/attendance-check",

@@ -77,7 +77,7 @@ export async function createPosOrder(
         (actorProfile?.branch_id as string | null) ??
         null;
       if (branchId) {
-        const adminIds = await getNotifTargets(branchId, ["owner", "admin_kasir", "manager", "finance"]);
+        const adminIds = await getNotifTargets(branchId, ["owner", "maintainer", "admin_kasir", "manager", "finance"]);
         const staffIds = await getNotifTargets(branchId, ["karyawan", "kepala_karyawan"]);
         const allTargets = Array.from(new Set([...adminIds, ...staffIds]));
         if (allTargets.length > 0) {

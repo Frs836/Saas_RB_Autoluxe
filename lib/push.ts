@@ -213,15 +213,21 @@ export async function sendPushToProfiles({
  * Menyertakan owner/maintainer lintas cabang (branch_id IS NULL) jika role diminta.
  */
 export async function getNotifTargets(branchId: string, roles: Role[]): Promise<string[]> {
+  const effectiveRoles: Role[] = roles.includes("owner") && !roles.includes("maintainer")
+    ? [...roles, "maintainer"]
+    : roles;
+
   const db = adminClient();
   const { data: branchStaff } = await db
     .from("profiles")
     .select("id")
     .eq("branch_id", branchId)
     .eq("is_active", true)
-    .in("role", roles);
+    .in("role", effectiveRoles);
 
-  const globalRoles = roles.filter((r) => r === "owner" || r === "maintainer" || r === "manager" || r === "finance");
+  const globalRoles = effectiveRoles.filter(
+    (r) => r === "owner" || r === "maintainer" || r === "manager" || r === "finance",
+  );
   let globalIds: string[] = [];
   if (globalRoles.length > 0) {
     const { data: globalStaff } = await db

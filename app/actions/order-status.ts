@@ -87,23 +87,43 @@ export async function applyOrderStatusAction(
         // A) Order mulai dikerjakan
         const managerIds = await getNotifTargets(branch_id, [
           "owner",
+          "maintainer",
           "manager",
           "admin_kasir",
         ]);
         const targets = Array.from(new Set([...managerIds, ...teamIds]));
         if (targets.length > 0) {
+          const title = "🔧 Order Mulai Dikerjakan";
+          const body = `Order ${order_number} - ${license_plate} mulai dikerjakan.`;
+          const db = adminClient();
+          await db.from("notifications").insert(
+            targets.map((pid) => ({
+              recipient_id: pid,
+              title,
+              body,
+              category: "order",
+              is_read: false,
+              payload: { order_id: orderId, order_number, type: "order_in_progress" },
+            })),
+          );
           await sendPushToProfiles({
             profileIds: targets,
-            title: "🔧 Order Mulai Dikerjakan",
-            body: `Order ${order_number} - ${license_plate} mulai dikerjakan.`,
+            title,
+            body,
             url: `/pos/orders/${orderId}`,
           });
         }
       } else if (status === "in_progress" && prevStatus === "qc_review") {
-        // B) QC ditolak - kembalikan ke teknisi
-        if (teamIds.length > 0) {
+        // B) QC ditolak - kembalikan ke teknisi + info ke owner/maintainer
+        const qcRejectTargets = Array.from(
+          new Set([
+            ...teamIds,
+            ...(await getNotifTargets(branch_id, ["owner", "maintainer", "kepala_karyawan"])),
+          ]),
+        );
+        if (qcRejectTargets.length > 0) {
           await sendPushToProfiles({
-            profileIds: teamIds,
+            profileIds: qcRejectTargets,
             title: "⚠️ QC Ditolak - Perlu Perbaikan",
             body: `Order ${order_number} (${license_plate}) dikembalikan untuk perbaikan. Periksa temuan QC.`,
             url: `/pos/orders/${orderId}`,
@@ -113,6 +133,7 @@ export async function applyOrderStatusAction(
         // C) Masuk tahap QC Review
         const qcTargets = await getNotifTargets(branch_id, [
           "owner",
+          "maintainer",
           "manager",
           "admin_kasir",
           "kepala_karyawan",
@@ -129,6 +150,7 @@ export async function applyOrderStatusAction(
         // D) Order selesai (wash langsung selesai atau QC lulus)
         const financeIds = await getNotifTargets(branch_id, [
           "owner",
+          "maintainer",
           "manager",
           "admin_kasir",
           "finance",
@@ -172,15 +194,28 @@ export async function advanceHandoverAction(
   try {
     const { order_number, license_plate, branch_id } = await getOrderInfo(orderId);
     if (branch_id) {
-      const targets = await getNotifTargets(branch_id, ["owner", "manager", "admin_kasir"]);
+      const targets = await getNotifTargets(branch_id, ["owner", "maintainer", "manager", "admin_kasir"]);
       if (targets.length > 0) {
         const isHandedOver = next === "diserahkan";
+        const title = isHandedOver ? `🚘 Unit Diserahkan: ${order_number}` : `📦 Siap Diambil: ${order_number}`;
+        const body = isHandedOver
+          ? `Kendaraan ${license_plate} telah diserahkan kepada pelanggan.`
+          : `Kendaraan ${license_plate} siap diambil pelanggan.`;
+        const db = adminClient();
+        await db.from("notifications").insert(
+          targets.map((pid) => ({
+            recipient_id: pid,
+            title,
+            body,
+            category: "order",
+            is_read: false,
+            payload: { order_id: orderId, order_number, type: `order_${next}` },
+          })),
+        );
         await sendPushToProfiles({
           profileIds: targets,
-          title: isHandedOver ? `🚘 Unit Diserahkan: ${order_number}` : `📦 Siap Diambil: ${order_number}`,
-          body: isHandedOver
-            ? `Kendaraan ${license_plate} telah diserahkan kepada pelanggan.`
-            : `Kendaraan ${license_plate} siap diambil pelanggan.`,
+          title,
+          body,
           url: `/pos/orders/${orderId}`,
         });
       }
@@ -216,15 +251,29 @@ export async function startOrderWorkAction(
     if (branch_id) {
       const targets = await getNotifTargets(branch_id, [
         "owner",
+        "maintainer",
         "manager",
         "admin_kasir",
         "finance",
       ]);
       if (targets.length > 0) {
+        const title = "🔧 Order Mulai Dikerjakan";
+        const body = `Order ${order_number} - ${license_plate} mulai dikerjakan.`;
+        const db = adminClient();
+        await db.from("notifications").insert(
+          targets.map((pid) => ({
+            recipient_id: pid,
+            title,
+            body,
+            category: "order",
+            is_read: false,
+            payload: { order_id: orderId, order_number, type: "order_in_progress" },
+          })),
+        );
         await sendPushToProfiles({
           profileIds: targets,
-          title: "🔧 Order Mulai Dikerjakan",
-          body: `Order ${order_number} - ${license_plate} mulai dikerjakan.`,
+          title,
+          body,
           url: `/pos/orders/${orderId}`,
         });
       }
@@ -298,6 +347,7 @@ export async function notifyOrderPaymentAction(
 
     const targets = await getNotifTargets(branch_id, [
       "owner",
+      "maintainer",
       "manager",
       "admin_kasir",
       "finance",
@@ -306,10 +356,23 @@ export async function notifyOrderPaymentAction(
 
     const label = paymentType === "dp" ? "DP" : paymentType === "pelunasan" ? "Pelunasan" : "Pembayaran Lunas";
     const nominal = new Intl.NumberFormat("id-ID").format(amount);
+    const title = `💰 ${label} Diterima`;
+    const body = `Order ${order_number} (${license_plate}) menerima ${label} Rp ${nominal} via ${paymentMethod.toUpperCase()}.`;
+    const db = adminClient();
+    await db.from("notifications").insert(
+      targets.map((pid) => ({
+        recipient_id: pid,
+        title,
+        body,
+        category: "cash",
+        is_read: false,
+        payload: { order_id: orderId, order_number, type: `payment_${paymentType}` },
+      })),
+    );
     await sendPushToProfiles({
       profileIds: targets,
-      title: `💰 ${label} Diterima`,
-      body: `Order ${order_number} (${license_plate}) menerima ${label} Rp ${nominal} via ${paymentMethod.toUpperCase()}.`,
+      title,
+      body,
       url: `/invoice/${orderId}`,
     });
   } catch (err) {

@@ -16,7 +16,16 @@ export type CreateOrderParams = {
   p_customer_name: string;
   p_customer_phone: string;
   p_service_package: string;
-  p_items: Array<{ service_id: string; name: string; price: number; qty: number }>;
+  p_items: Array<{
+    service_id?: string | null;
+    is_custom?: boolean;
+    name: string;
+    price: number;
+    qty: number;
+    note?: string;
+    custom_price?: number;
+    discount_note?: string;
+  }>;
   p_payment_method: PaymentMethod | null;
   p_payment_state: string;
   p_start_work: boolean;

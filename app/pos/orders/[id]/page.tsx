@@ -8,6 +8,7 @@ import {
 } from "@/components/orders/order-detail-view";
 import { can } from "@/lib/rbac";
 import { requireSession } from "@/lib/rbac-guard";
+import type { PosService } from "@/lib/pos";
 
 type Params = Promise<{ id: string }>;
 
@@ -26,7 +27,7 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
   const { data: order, error } = await supabase
     .from("orders")
     .select(
-      "id, order_number, license_plate, vehicle_model, vehicle_size, customer_name, customer_phone, service_package, status, total_price, payment_method, payment_state, tracking_token, created_at, completed_at, cancellation_reason, created_by, branch_id",
+      "id, order_number, license_plate, vehicle_model, vehicle_size, customer_name, customer_phone, service_package, status, total_price, paid_amount, payment_method, payment_state, tracking_token, created_at, completed_at, cancellation_reason, created_by, branch_id",
     )
     .eq("id", id)
     .maybeSingle();
@@ -48,6 +49,11 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
     redirect("/pos/orders");
   }
 
+  const canEditItems =
+    can(session.role, "pos.create", session.permissions) ||
+    can(session.role, "order.manage_status", session.permissions) ||
+    can(session.role, "cash.record_payment", session.permissions);
+
   const [
     itemsRes,
     teamRes,
@@ -58,10 +64,11 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
     candidateRes,
     busyRes,
     costRes,
+    servicesRes,
   ] = await Promise.all([
       supabase
         .from("order_items")
-        .select("item_name, price, quantity")
+        .select("id, service_id, item_name, price, quantity, item_type, item_note")
         .eq("order_id", id)
         .order("created_at", { ascending: true }),
       supabase
@@ -114,6 +121,15 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
         : Promise.resolve({ data: [] }),
       // Biaya modal bahan & riwayat pemakaian stok order
       supabase.rpc("get_order_production_cost", { p_order_id: id }),
+      canEditItems
+        ? supabase
+            .from("services")
+            .select(
+              "id, name, category, price_s, price_m, price_l, price_xl, price_motor, price_motor_s, price_motor_m, price_motor_l, price_motor_xl, is_addon",
+            )
+            .eq("is_active", true)
+            .order("name", { ascending: true })
+        : Promise.resolve({ data: [] }),
     ]);
 
   const teamRows = teamRes.data ?? [];
@@ -185,6 +201,7 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
           servicePackage: (order.service_package as string) ?? "-",
           status: order.status as string,
           totalPrice: Number(order.total_price),
+          paidAmount: Number((order as any).paid_amount ?? 0),
           paymentMethod: (order.payment_method as string) ?? null,
           paymentState: (order.payment_state as string) ?? null,
           trackingToken: order.tracking_token as string,
@@ -192,10 +209,14 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
           completedAt: (order.completed_at as string) ?? null,
           cancellationReason: (order.cancellation_reason as string) ?? null,
           createdByName: (creatorRes.data?.full_name as string) ?? "-",
-          items: (itemsRes.data ?? []).map((item) => ({
+          items: (itemsRes.data ?? []).map((item: any) => ({
+            id: item.id as string,
+            serviceId: (item.service_id as string | null) ?? null,
             name: item.item_name as string,
             price: Number(item.price),
             quantity: Number(item.quantity),
+            itemType: (item.item_type as "service" | "custom_product") ?? "service",
+            itemNote: (item.item_note as string | null) ?? null,
           })),
           team: teamRows.map((row) => ({
             id: row.profile_id as string,
@@ -220,6 +241,8 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
         canDeleteAny={can(session.role, "inspection.delete_any", session.permissions)}
         canManageTeam={can(session.role, "order.manage_status", session.permissions)}
         canAddToActiveTeam={can(session.role, "order.manage_status", session.permissions)}
+        canEditItems={canEditItems}
+        catalogServices={(servicesRes.data ?? []) as PosService[]}
         teamCandidates={(candidateRes.data ?? []).map((row) => ({
           id: row.id as string,
           full_name: (row.full_name as string) ?? "Karyawan",

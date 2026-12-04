@@ -31,6 +31,14 @@ import { useSingleFlight } from "@/lib/use-single-flight";
 
 type CartLine = { serviceId: string; qty: number; customPrice?: number; discountNote?: string };
 
+type CustomCartLine = {
+  tempId: string;
+  name: string;
+  price: number;
+  qty: number;
+  note?: string;
+};
+
 type TeamOption = { id: string; full_name: string; busy?: boolean };
 
 /*
@@ -49,6 +57,8 @@ type Props = {
   /** Nomor WA untuk saran & keluhan di struk thermal, format "628xxx". */
   complaintWa?: string | null;
   canCreate: boolean;
+  hasOpenShift: boolean;
+  canOpenShift: boolean;
   role: Role;
   roleLabel: string;
 };
@@ -71,6 +81,8 @@ export function PosConsole({
   branchName,
   complaintWa,
   canCreate,
+  hasOpenShift,
+  canOpenShift,
   role,
   roleLabel,
 }: Props) {
@@ -82,6 +94,12 @@ export function PosConsole({
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [customCart, setCustomCart] = useState<CustomCartLine[]>([]);
+  const [showCustomForm, setShowCustomForm] = useState(false);
+  const [customName, setCustomName] = useState("");
+  const [customPriceInput, setCustomPriceInput] = useState("");
+  const [customQtyInput, setCustomQtyInput] = useState("1");
+  const [customNote, setCustomNote] = useState("");
 
   const [licensePlate, setLicensePlate] = useState("");
   const [vehicleModel, setVehicleModel] = useState("");
@@ -123,8 +141,12 @@ export function PosConsole({
     [cart, serviceById, effSize],
   );
 
-  const total = resolved.reduce((sum, line) => sum + line.price * line.qty, 0);
-  const itemCount = resolved.reduce((sum, line) => sum + line.qty, 0);
+  const servicesTotal = resolved.reduce((sum, line) => sum + line.price * line.qty, 0);
+  const customTotal = customCart.reduce((sum, line) => sum + line.price * line.qty, 0);
+  const total = servicesTotal + customTotal;
+  const itemCount =
+    resolved.reduce((sum, line) => sum + line.qty, 0) +
+    customCart.reduce((sum, line) => sum + line.qty, 0);
 
   // paymentState bisa: "paid" | "unpaid" | "dp"
   // Untuk DP, order dibuat sebagai unpaid lalu langsung catat DP payment
@@ -186,8 +208,40 @@ export function PosConsole({
     if (next.length === 0) setStartWork(false);
   }
 
+  function addCustomItem() {
+    const trimmedName = customName.trim();
+    const numericPrice = Number(customPriceInput.replace(/\D/g, ""));
+    const numericQty = Math.max(1, Number(customQtyInput.replace(/\D/g, "")) || 1);
+    if (!trimmedName || isNaN(numericPrice) || numericPrice < 0) return;
+
+    setCustomCart((prev) => [
+      ...prev,
+      {
+        tempId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: trimmedName,
+        price: numericPrice,
+        qty: numericQty,
+        note: customNote.trim() || undefined,
+      },
+    ]);
+    setCustomName("");
+    setCustomPriceInput("");
+    setCustomQtyInput("1");
+    setCustomNote("");
+    setShowCustomForm(false);
+  }
+
+  function changeCustomQty(tempId: string, delta: number) {
+    setCustomCart((prev) =>
+      prev
+        .map((c) => (c.tempId === tempId ? { ...c, qty: c.qty + delta } : c))
+        .filter((c) => c.qty > 0),
+    );
+  }
+
   function resetOrder() {
     setCart([]);
+    setCustomCart([]);
     setLicensePlate("");
     setVehicleModel("");
     setCustomerName("");
@@ -203,8 +257,13 @@ export function PosConsole({
   }
 
   function validate(): FieldProblem | null {
-    if (resolved.length === 0)
-      return { field: "cart", message: "Belum ada layanan yang dipilih." };
+    if (!hasOpenShift)
+      return {
+        field: "cart",
+        message: "Shift kasir cabang ini belum dibuka. Buka kasir shift terlebih dahulu sebelum membuat order.",
+      };
+    if (resolved.length === 0 && customCart.length === 0)
+      return { field: "cart", message: "Belum ada layanan atau produk yang dipilih." };
     if (licensePlate.trim() === "")
       return { field: "licensePlate", message: "Nomor plat kendaraan wajib diisi." };
     if (vehicleModel.trim() === "")
@@ -270,21 +329,34 @@ export function PosConsole({
       // price, server baru mengabaikannya dan menghitung sendiri dari
       // service_id. Setelah migrasi 0022 terpasang, name dan price di sini
       // bisa dihapus.
-      const items = resolved.map((line) => ({
-        service_id: line.serviceId,
-        name: line.service.name,
-        price: line.price,
-        qty: line.qty,
-        ...(line.customPrice !== undefined ? { custom_price: line.customPrice } : {}),
-        ...(line.discountNote ? { discount_note: line.discountNote } : {}),
-      }));
+      const items = [
+        ...resolved.map((line) => ({
+          service_id: line.serviceId,
+          is_custom: false,
+          name: line.service.name,
+          price: line.price,
+          qty: line.qty,
+          ...(line.customPrice !== undefined ? { custom_price: line.customPrice } : {}),
+          ...(line.discountNote ? { discount_note: line.discountNote } : {}),
+        })),
+        ...customCart.map((c) => ({
+          service_id: null,
+          is_custom: true,
+          name: c.name,
+          price: c.price,
+          qty: c.qty,
+          ...(c.note ? { note: c.note } : {}),
+        })),
+      ];
       const mainNames = resolved
         .filter((l) => !l.service.is_addon)
         .map((l) => l.service.name);
-      // Dikirim untuk memenuhi signature, tetapi server menyusun ulang paket
-      // dari katalog karena nama paket menentukan penerbitan garansi.
       const servicePackage =
-        (mainNames.length > 0 ? mainNames : resolved.map((l) => l.service.name))
+        (mainNames.length > 0
+          ? mainNames
+          : resolved.length > 0
+            ? resolved.map((l) => l.service.name)
+            : customCart.map((c) => c.name))
           .join(", ")
           .trim() || "Layanan POS";
 
@@ -348,11 +420,18 @@ export function PosConsole({
         licensePlate: licensePlate.trim().toUpperCase(),
         size: sizeLabel(effSize),
         customerName: customerName.trim(),
-        items: resolved.map((l) => ({
-          name: l.service.name,
-          qty: l.qty,
-          price: l.price,
-        })),
+        items: [
+          ...resolved.map((l) => ({
+            name: l.service.name,
+            qty: l.qty,
+            price: l.price,
+          })),
+          ...customCart.map((c) => ({
+            name: `${c.name} (Add-on)`,
+            qty: c.qty,
+            price: c.price,
+          })),
+        ],
         total: Number(order.total_price ?? total),
         paymentMethod: paymentState === "unpaid" ? "Bayar Nanti" : (PAYMENT_LABELS[paymentMethod] ?? paymentMethod),
         trackingToken: order.tracking_token as string,
@@ -372,11 +451,18 @@ export function PosConsole({
           vehicleModel: vehicleModel.trim(),
           licensePlate: licensePlate.trim().toUpperCase(),
           customerName: customerName.trim(),
-          items: resolved.map((l) => ({
-            name: l.service.name,
-            quantity: l.qty,
-            total: l.price * l.qty,
-          })),
+          items: [
+            ...resolved.map((l) => ({
+              name: l.service.name,
+              quantity: l.qty,
+              total: l.price * l.qty,
+            })),
+            ...customCart.map((c) => ({
+              name: `${c.name} (Add-on)`,
+              quantity: c.qty,
+              total: c.price * c.qty,
+            })),
+          ],
           total: Number(order.total_price ?? total),
           paymentMethod: paymentState === "unpaid" ? "Bayar Nanti" : (PAYMENT_LABELS[paymentMethod] ?? paymentMethod),
           paid: recordedState === "paid",
@@ -567,14 +653,14 @@ export function PosConsole({
    * awal di atas, jadi tidak masuk ke sini.
    */
   return (
-    <div className="lg:grid lg:grid-cols-5 lg:min-h-screen lg:gap-0">
-      {/* ── Catalog section (kiri di desktop) ── */}
+    <div className="md:grid md:grid-cols-3 md:min-h-screen md:gap-0">
+      {/* ── Catalog section (2/3 kiri di tablet landscape & desktop) ── */}
       <div
-        className={`${step === "catalog" ? "block" : "hidden"} lg:block lg:col-span-3 lg:overflow-y-auto lg:max-h-screen`}
+        className={`${step === "catalog" ? "block" : "hidden"} md:block md:col-span-2 md:overflow-y-auto md:max-h-screen`}
       >
-        <div className="pb-[calc(14rem+env(safe-area-inset-bottom))] lg:pb-6">
-          <div className="sticky top-0 z-40 bg-surface/90 backdrop-blur-md pt-safe lg:pt-3 shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
-            <div className="h-16 px-gutter lg:px-6 flex items-center justify-between gap-space-sm">
+        <div className="pb-[calc(14rem+env(safe-area-inset-bottom))] md:pb-6">
+          <div className="sticky top-0 z-40 bg-surface/90 backdrop-blur-md pt-safe md:pt-3 shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
+            <div className="h-16 px-gutter md:px-6 flex items-center justify-between gap-space-sm">
               <div className="flex items-center gap-space-sm min-w-0">
                 <div className="w-8 h-8 rounded-lg bg-surface-container-low flex items-center justify-center shrink-0 p-1">
                   <svg
@@ -607,7 +693,31 @@ export function PosConsole({
             </div>
           </div>
 
-          <div className="px-gutter py-4 flex flex-col gap-4">
+          <div className="px-gutter md:px-6 py-4 flex flex-col gap-4">
+            {!hasOpenShift && (
+              <div className="p-4 rounded-[10px] bg-warning-surface border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <Icon name="lock_clock" className="text-[22px] text-warning-text shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-body-bold text-[13px] text-warning-text">
+                      Shift Kasir Belum Dibuka
+                    </p>
+                    <p className="font-caption text-[12px] text-text-secondary mt-0.5">
+                      Buka kasir shift terlebih dahulu sebelum membuat atau mengkonfirmasi order POS agar kas &amp; laporan shift tercatat rapi.
+                    </p>
+                  </div>
+                </div>
+                {canOpenShift && (
+                  <Link
+                    href="/shift"
+                    className="shrink-0 h-10 px-4 rounded-[8px] bg-amber-600 hover:bg-amber-700 text-white font-body-bold text-[12px] flex items-center justify-center gap-1.5"
+                  >
+                    <Icon name="point_of_sale" className="text-[16px]" />
+                    Buka Kasir Shift
+                  </Link>
+                )}
+              </div>
+            )}
             <div className="flex gap-2">
               {VEHICLE_TYPES.map((type) => {
                 const active = vehicleType === type.value;
@@ -812,14 +922,125 @@ export function PosConsole({
                 </div>
               </section>
             ) : null}
+
+            {/* Add-on Produk / Belanja Luar Katalog */}
+            <section className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="font-body-bold text-body-bold text-text-primary">
+                    Produk / Add-on Tambahan
+                  </h2>
+                  <p className="font-caption text-[11px] text-text-muted">
+                    Barang kecil / sparepart di luar katalog (misal: Lem 3M, Baut)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomForm((v) => !v)}
+                  className="h-9 px-3 rounded-[8px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary font-body-bold text-[12px] flex items-center gap-1"
+                >
+                  <Icon name={showCustomForm ? "close" : "add"} className="text-[16px]" />
+                  {showCustomForm ? "Tutup" : "Tambah Produk"}
+                </button>
+              </div>
+
+              {showCustomForm && (
+                <div className="clay-card rounded-[10px] p-3.5 border border-brand-200 bg-surface-container-low/50 flex flex-col gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      value={customName}
+                      onChange={(e) => setCustomName(e.target.value)}
+                      placeholder="Nama produk (misal: Lem Besi 3M)"
+                      className="sm:col-span-2 h-10 px-3 rounded-[8px] border border-border bg-surface font-body text-[13px] text-text-primary outline-none focus:border-primary"
+                    />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={customPriceInput}
+                      onChange={(e) => setCustomPriceInput(e.target.value)}
+                      placeholder="Harga (Rp)"
+                      className="h-10 px-3 rounded-[8px] border border-border bg-surface font-body text-[13px] text-text-primary outline-none focus:border-primary tabular-nums"
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={customQtyInput}
+                      onChange={(e) => setCustomQtyInput(e.target.value)}
+                      placeholder="Qty"
+                      className="h-10 px-3 rounded-[8px] border border-border bg-surface font-body text-[13px] text-text-primary outline-none focus:border-primary tabular-nums"
+                    />
+                    <input
+                      type="text"
+                      value={customNote}
+                      onChange={(e) => setCustomNote(e.target.value)}
+                      placeholder="Catatan opsional"
+                      className="col-span-2 h-10 px-3 rounded-[8px] border border-border bg-surface font-body text-[13px] text-text-primary outline-none focus:border-primary"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={addCustomItem}
+                    disabled={!customName.trim() || customPriceInput.trim() === ""}
+                    className="h-10 px-4 rounded-[8px] primary-gradient text-white font-body-bold text-[13px] disabled:opacity-50"
+                  >
+                    Masukkan ke Keranjang
+                  </button>
+                </div>
+              )}
+
+              {customCart.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  {customCart.map((c) => (
+                    <div
+                      key={c.tempId}
+                      className="clay-card rounded-[10px] p-3 flex items-center gap-3 border border-brand-200/70"
+                    >
+                      <div className="w-10 h-10 rounded-[8px] bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+                        <Icon name="shopping_bag" className="text-amber-700 text-[18px]" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <span className="font-body-bold text-[13px] text-text-primary block truncate">
+                          {c.name}
+                        </span>
+                        <span className="font-caption text-[11px] text-text-muted block">
+                          {formatRupiah(c.price)} × {c.qty} {c.note ? `• ${c.note}` : ""}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => changeCustomQty(c.tempId, -1)}
+                          className="w-9 h-9 rounded-[8px] bg-surface-variant border border-border-subtle flex items-center justify-center"
+                        >
+                          <Icon name="remove" className="text-[16px]" />
+                        </button>
+                        <span className="font-body-bold text-[13px] w-5 text-center tabular-nums">
+                          {c.qty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => changeCustomQty(c.tempId, 1)}
+                          className="w-9 h-9 rounded-[8px] bg-primary text-white flex items-center justify-center"
+                        >
+                          <Icon name="add" className="text-[16px]" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </div>
 
           {itemCount > 0 ? (
-            <div className="fixed bottom-nav-offset left-0 right-0 z-action-bar px-gutter lg:hidden">
+            <div className="fixed bottom-nav-offset left-0 right-0 z-action-bar px-gutter md:hidden">
               <div className="bg-surface rounded-[10px] px-4 py-3 border border-border-strong shadow-modal">
                 <div className="flex items-center justify-between mb-2">
                   <span className="font-caption text-caption text-text-secondary tabular-nums">
-                    {itemCount} layanan dipilih
+                    {itemCount} item dipilih
                   </span>
                   <span className="font-headline-2 text-headline-2 text-primary tabular-nums">
                     {formatRupiah(total)}
@@ -827,14 +1048,15 @@ export function PosConsole({
                 </div>
                 <button
                   type="button"
+                  disabled={!hasOpenShift}
                   onClick={() => {
                     setError(null);
                     setStep("checkout");
                   }}
-                  className="w-full min-h-[48px] rounded-[8px] bg-primary hover:bg-primary-hover text-white font-body-bold text-body-bold flex items-center justify-center gap-2 transition-colors duration-150"
+                  className="w-full min-h-[48px] rounded-[8px] bg-primary hover:bg-primary-hover text-white font-body-bold text-body-bold flex items-center justify-center gap-2 transition-colors duration-150 disabled:opacity-50"
                 >
-                  Lanjut ke Checkout
-                  <Icon name="arrow_forward" className="text-[20px]" />
+                  {hasOpenShift ? "Lanjut ke Checkout" : "Buka Shift Kasir Dulu"}
+                  <Icon name={hasOpenShift ? "arrow_forward" : "lock_clock"} className="text-[20px]" />
                 </button>
               </div>
             </div>
@@ -842,13 +1064,13 @@ export function PosConsole({
         </div>
       </div>
 
-      {/* Checkout section (kanan di desktop) */}
+      {/* Checkout section (1/3 kanan sticky di tablet landscape & desktop) */}
       <div
-        className={`${step === "checkout" ? "block" : "hidden"} lg:block lg:col-span-2 lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:border-l lg:border-border-subtle lg:bg-surface`}
+        className={`${step === "checkout" ? "block" : "hidden"} md:block md:col-span-1 md:sticky md:top-0 md:h-screen md:overflow-y-auto md:border-l md:border-border-subtle md:bg-surface`}
       >
-        <div className="pb-[calc(15rem+env(safe-area-inset-bottom))] lg:pb-6">
-          <div className="sticky top-0 z-40 bg-surface border-b border-border-subtle pt-safe lg:pt-2">
-            <div className="h-14 px-gutter lg:px-6 flex items-center gap-3">
+        <div className="pb-[calc(15rem+env(safe-area-inset-bottom))] md:pb-6">
+          <div className="sticky top-0 z-40 bg-surface border-b border-border-subtle pt-safe md:pt-2">
+            <div className="h-14 px-gutter md:px-5 flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => {
@@ -856,7 +1078,7 @@ export function PosConsole({
                   setStep("catalog");
                 }}
                 aria-label="Kembali ke katalog"
-                className="w-11 h-11 rounded-[8px] bg-surface-variant hover:bg-border-subtle flex items-center justify-center text-text-primary transition-colors duration-150 lg:hidden"
+                className="w-11 h-11 rounded-[8px] bg-surface-variant hover:bg-border-subtle flex items-center justify-center text-text-primary transition-colors duration-150 md:hidden"
               >
                 <Icon name="arrow_back" className="text-[22px]" />
               </button>
@@ -866,7 +1088,7 @@ export function PosConsole({
             </div>
           </div>
 
-          <div className="px-gutter lg:px-6 py-4 flex flex-col gap-4">
+          <div className="px-gutter md:px-5 py-4 flex flex-col gap-4">
             <section className="clay-card rounded-[10px] p-4 flex flex-col gap-3">
               <h2 className="font-body-bold text-body-bold text-text-primary flex items-center gap-2">
                 <Icon name="directions_car" className="text-[20px] text-primary" />
@@ -1248,6 +1470,21 @@ export function PosConsole({
                   )}
                 </div>
               ))}
+              {customCart.map((c) => (
+                <div key={c.tempId} className="flex items-center justify-between font-body text-body gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-body-bold shrink-0">
+                      Produk
+                    </span>
+                    <span className="text-text-secondary truncate">
+                      {c.qty}x {c.name}
+                    </span>
+                  </div>
+                  <span className="font-body-bold text-text-primary tabular-nums shrink-0">
+                    {formatRupiah(c.price * c.qty)}
+                  </span>
+                </div>
+              ))}
               <div className="h-px bg-border-subtle my-1" />
               <div className="flex items-center justify-between">
                 <span className="font-body-bold text-body-bold text-text-primary">
@@ -1275,17 +1512,19 @@ export function PosConsole({
             ) : null}
           </div>
 
-          <div className="fixed bottom-nav-offset left-0 right-0 z-action-bar px-gutter py-3 bg-white/85 backdrop-blur-md border-t border-border-subtle/80 lg:sticky lg:bottom-0 lg:left-auto lg:right-auto lg:px-4">
+          <div className="fixed bottom-nav-offset left-0 right-0 z-action-bar px-gutter py-3 bg-white/85 backdrop-blur-md border-t border-border-subtle/80 md:sticky md:bottom-0 md:left-auto md:right-auto md:px-4">
             <button
               type="button"
-              disabled={submitting}
+              disabled={submitting || !hasOpenShift}
               onClick={submitOrder}
-              className="w-full min-h-[48px] px-4 rounded-[8px] primary-gradient clay-glow hover:opacity-95 text-white font-body-bold text-body-bold flex items-center justify-center gap-2 transition-opacity duration-150 disabled:opacity-60 tabular-nums"
+              className="w-full min-h-[48px] px-4 rounded-[8px] primary-gradient clay-glow hover:opacity-95 text-white font-body-bold text-body-bold flex items-center justify-center gap-2 transition-opacity duration-150 disabled:opacity-50 tabular-nums"
             >
-              <Icon name={submitting ? "hourglass_top" : "check_circle"} className="text-[20px]" />
-              {submitting
-                ? "Memproses..."
-                : `${startWork ? "Simpan & Kerjakan" : "Simpan Order"} (${formatRupiah(total)})`}
+              <Icon name={submitting ? "hourglass_top" : hasOpenShift ? "check_circle" : "lock_clock"} className="text-[20px]" />
+              {!hasOpenShift
+                ? "Buka Shift Kasir Terlebih Dahulu"
+                : submitting
+                  ? "Memproses..."
+                  : `${startWork ? "Simpan & Kerjakan" : "Simpan Order"} (${formatRupiah(total)})`}
             </button>
           </div>
         </div>

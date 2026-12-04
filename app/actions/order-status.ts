@@ -417,3 +417,34 @@ export async function cancelOrderAction(
 
   return { ok: true };
 }
+
+export type EditableOrderItemInput = {
+  service_id?: string | null;
+  is_custom?: boolean;
+  name: string;
+  price: number;
+  qty: number;
+  note?: string;
+};
+
+export async function updateOrderItemsAction(
+  orderId: string,
+  items: EditableOrderItemInput[],
+): Promise<ActionResult> {
+  const supabase = await createClient();
+
+  const { error: rpcErr } = await (supabase as any).rpc("update_order_items", {
+    p_order_id: orderId,
+    p_items: items,
+  });
+
+  if (rpcErr) return { ok: false, message: rpcErr.message };
+
+  revalidatePath("/pos/orders");
+  revalidatePath(`/pos/orders/${orderId}`);
+  revalidatePath("/invoice");
+  revalidatePath(`/invoice/${orderId}`);
+  revalidatePath("/kas");
+
+  return { ok: true };
+}

@@ -7,12 +7,21 @@ import { formatDateWib, formatRupiah, formatTimeWib } from "@/lib/format";
 import { canvasToWebp, captureSquareCanvas, fileToSquareWebp } from "@/lib/attendance";
 import { uploadImageToCloudinary } from "@/lib/cloudinary-upload";
 import { createClient } from "@/lib/supabase/client";
-import { PAYMENT_LABELS, whatsappLink } from "@/lib/pos";
+import {
+  PAYMENT_LABELS,
+  isAvailableForSize,
+  priceForSize,
+  whatsappLink,
+  type PosService,
+  type VehicleSize,
+} from "@/lib/pos";
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
 import {
   applyOrderStatusAction,
   advanceHandoverAction,
+  updateOrderItemsAction,
+  type EditableOrderItemInput,
 } from "@/app/actions/order-status";
 
 export type InspectionPhoto = {
@@ -36,6 +45,7 @@ export type OrderDetailOrder = {
   servicePackage: string;
   status: string;
   totalPrice: number;
+  paidAmount?: number;
   paymentMethod: string | null;
   paymentState: string | null;
   trackingToken: string;
@@ -43,7 +53,15 @@ export type OrderDetailOrder = {
   completedAt: string | null;
   cancellationReason: string | null;
   createdByName: string;
-  items: { name: string; price: number; quantity: number }[];
+  items: {
+    id?: string;
+    serviceId?: string | null;
+    name: string;
+    price: number;
+    quantity: number;
+    itemType?: "service" | "custom_product";
+    itemNote?: string | null;
+  }[];
   team: { id: string; full_name: string; is_lead: boolean }[];
 };
 
@@ -78,6 +96,8 @@ type Props = {
   viewerId: string;
   branchName: string;
   productionCosts?: ProductionCostItem[];
+  canEditItems?: boolean;
+  catalogServices?: PosService[];
 };
 
 const PHASES = [
@@ -146,6 +166,8 @@ export function OrderDetailView({
   viewerId,
   branchName,
   productionCosts = [],
+  canEditItems = false,
+  catalogServices = [],
 }: Props) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -178,6 +200,94 @@ export function OrderDetailView({
   // Modal kirim nota WhatsApp
   const [waModalOpen, setWaModalOpen] = useState(false);
   const [waPhone, setWaPhone] = useState(order.customerPhone ?? "");
+
+  // Modal edit / tambah item order (DP / Bayar Nanti / Add-on tengah jalan)
+  const [editItemsOpen, setEditItemsOpen] = useState(false);
+  const [draftItems, setDraftItems] = useState<EditableOrderItemInput[]>([]);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [selectedAddServiceId, setSelectedAddServiceId] = useState("");
+  const [customAddName, setCustomAddName] = useState("");
+  const [customAddPrice, setCustomAddPrice] = useState("");
+  const [customAddQty, setCustomAddQty] = useState("1");
+  const [customAddNote, setCustomAddNote] = useState("");
+
+  function openEditItemsModal() {
+    setDraftItems(
+      order.items.map((it) => ({
+        service_id: it.serviceId ?? null,
+        is_custom: it.itemType === "custom_product" || !it.serviceId,
+        name: it.name,
+        price: it.price,
+        qty: it.quantity,
+        note: it.itemNote ?? undefined,
+      })),
+    );
+    setEditError(null);
+    setSelectedAddServiceId("");
+    setCustomAddName("");
+    setCustomAddPrice("");
+    setCustomAddQty("1");
+    setCustomAddNote("");
+    setEditItemsOpen(true);
+  }
+
+  function addCatalogServiceToDraft() {
+    const svc = catalogServices.find((s) => s.id === selectedAddServiceId);
+    if (!svc) return;
+    const svcPrice = priceForSize(svc, order.vehicleSize as VehicleSize);
+    setDraftItems((prev) => {
+      const idx = prev.findIndex((x) => !x.is_custom && x.service_id === svc.id);
+      if (idx >= 0) {
+        return prev.map((x, i) => (i === idx ? { ...x, qty: x.qty + 1 } : x));
+      }
+      return [
+        ...prev,
+        { service_id: svc.id, is_custom: false, name: svc.name, price: svcPrice, qty: 1 },
+      ];
+    });
+    setSelectedAddServiceId("");
+  }
+
+  function addCustomProductToDraft() {
+    const name = customAddName.trim();
+    const price = Number(customAddPrice.replace(/\D/g, ""));
+    const qty = Math.max(1, Number(customAddQty.replace(/\D/g, "")) || 1);
+    if (!name || isNaN(price) || price < 0) return;
+    setDraftItems((prev) => [
+      ...prev,
+      {
+        service_id: null,
+        is_custom: true,
+        name,
+        price,
+        qty,
+        note: customAddNote.trim() || undefined,
+      },
+    ]);
+    setCustomAddName("");
+    setCustomAddPrice("");
+    setCustomAddQty("1");
+    setCustomAddNote("");
+  }
+
+  async function saveEditedItems() {
+    if (draftItems.length === 0) {
+      setEditError("Order minimal harus memiliki 1 item pesanan.");
+      return;
+    }
+    setEditBusy(true);
+    setEditError(null);
+    const res = await updateOrderItemsAction(order.id, draftItems);
+    setEditBusy(false);
+    if (!res.ok) {
+      setEditError(res.message);
+      return;
+    }
+    setEditItemsOpen(false);
+    setSuccess("Rincian pesanan & invoice berhasil diperbarui.");
+    router.refresh();
+  }
 
   const meta = STATUS_META[order.status] ?? STATUS_META.queued;
   const trackUrl = `${origin.replace(/\/$/, "")}/track/${order.trackingToken}`;
@@ -786,14 +896,21 @@ export function OrderDetailView({
 
           {order.items.length > 0 ? (
             <div className="flex flex-col gap-1.5 pt-1">
-              {order.items.map((item) => (
+              {order.items.map((item, idx) => (
                 <div
-                  key={item.name}
-                  className="flex items-center justify-between font-body text-body"
+                  key={item.id ?? `${item.name}-${idx}`}
+                  className="flex items-center justify-between gap-2 font-body text-body"
                 >
-                  <span className="text-text-secondary truncate">
-                    {item.quantity}x {item.name}
-                  </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {item.itemType === "custom_product" && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-body-bold shrink-0">
+                        Produk
+                      </span>
+                    )}
+                    <span className="text-text-secondary truncate">
+                      {item.quantity}x {item.name}
+                    </span>
+                  </div>
                   <span className="text-text-primary font-body-bold shrink-0 tabular-nums">
                     {formatRupiah(item.price * item.quantity)}
                   </span>
@@ -801,6 +918,19 @@ export function OrderDetailView({
               ))}
             </div>
           ) : null}
+
+          {canEditItems && order.status !== "cancelled" && order.status !== "diserahkan" && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={openEditItemsModal}
+                className="min-h-[38px] px-3 rounded-[8px] bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 font-caption text-caption font-body-bold flex items-center gap-1.5 transition-colors"
+              >
+                <Icon name="edit_note" className="text-[17px]" />
+                Edit / Tambah Item &amp; Add-on Invoice
+              </button>
+            </div>
+          )}
 
           {productionCosts && productionCosts.length > 0 ? (
             <div className="mt-2 p-3 rounded-[8px] bg-brand-50 border border-brand-200 flex flex-col gap-2">
@@ -1307,6 +1437,200 @@ export function OrderDetailView({
             </div>
           </div>
         </Modal>
+
+      {editItemsOpen && (
+        <Modal
+          open={editItemsOpen}
+          onClose={() => !editBusy && setEditItemsOpen(false)}
+          title="Edit / Tambah Item Pesanan"
+        >
+          <div className="flex flex-col gap-4 max-h-[75vh] overflow-y-auto pr-0.5">
+            {editError && (
+              <div className="p-2.5 rounded-[8px] bg-danger-surface border border-red-200 text-danger-text text-[12px]">
+                {editError}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2">
+              <span className="font-body-bold text-[13px] text-text-primary">
+                Daftar Item Saat Ini
+              </span>
+              {draftItems.map((it, idx) => (
+                <div
+                  key={`${it.name}-${idx}`}
+                  className="p-2.5 rounded-[8px] border border-border bg-surface-container-low/50 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      {it.is_custom && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-body-bold">
+                          Produk
+                        </span>
+                      )}
+                      <span className="font-body-bold text-[13px] text-text-primary truncate">
+                        {it.name}
+                      </span>
+                    </div>
+                    <span className="font-caption text-[11px] text-text-muted">
+                      {formatRupiah(it.price)} × {it.qty} = {formatRupiah(it.price * it.qty)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraftItems((prev) =>
+                          prev
+                            .map((x, i) => (i === idx ? { ...x, qty: x.qty - 1 } : x))
+                            .filter((x) => x.qty > 0),
+                        )
+                      }
+                      className="w-8 h-8 rounded-[6px] border border-border bg-surface flex items-center justify-center"
+                    >
+                      <Icon name="remove" className="text-[16px]" />
+                    </button>
+                    <span className="w-6 text-center font-body-bold text-[13px] tabular-nums">
+                      {it.qty}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraftItems((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, qty: x.qty + 1 } : x)),
+                        )
+                      }
+                      className="w-8 h-8 rounded-[6px] bg-primary text-white flex items-center justify-center"
+                    >
+                      <Icon name="add" className="text-[16px]" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {catalogServices.length > 0 && (
+              <div className="flex flex-col gap-2 pt-2 border-t border-border-subtle">
+                <span className="font-body-bold text-[12px] text-text-secondary">
+                  + Tambah Layanan Katalog ({order.vehicleSize})
+                </span>
+                <div className="flex gap-2">
+                  <select
+                    value={selectedAddServiceId}
+                    onChange={(e) => setSelectedAddServiceId(e.target.value)}
+                    className="flex-1 h-10 px-2.5 rounded-[8px] border border-border bg-surface text-[13px] text-text-primary"
+                  >
+                    <option value="">-- Pilih layanan / jasa tambahan --</option>
+                    {catalogServices
+                      .filter((s) => isAvailableForSize(s, order.vehicleSize as VehicleSize))
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({formatRupiah(priceForSize(s, order.vehicleSize as VehicleSize))})
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!selectedAddServiceId}
+                    onClick={addCatalogServiceToDraft}
+                    className="h-10 px-3 rounded-[8px] bg-brand-50 border border-brand-200 text-primary font-body-bold text-[12px] disabled:opacity-50"
+                  >
+                    Tambah
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2 pt-2 border-t border-border-subtle">
+              <span className="font-body-bold text-[12px] text-text-secondary">
+                + Tambah Produk / Barang Luar Katalog
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={customAddName}
+                  onChange={(e) => setCustomAddName(e.target.value)}
+                  placeholder="Nama (misal: Lem 3M)"
+                  className="col-span-2 h-9 px-2.5 rounded-[8px] border border-border bg-surface text-[13px]"
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={customAddPrice}
+                  onChange={(e) => setCustomAddPrice(e.target.value)}
+                  placeholder="Harga (Rp)"
+                  className="h-9 px-2.5 rounded-[8px] border border-border bg-surface text-[13px] tabular-nums"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={customAddQty}
+                  onChange={(e) => setCustomAddQty(e.target.value)}
+                  placeholder="Qty"
+                  className="h-9 px-2.5 rounded-[8px] border border-border bg-surface text-[13px] tabular-nums"
+                />
+                <input
+                  type="text"
+                  value={customAddNote}
+                  onChange={(e) => setCustomAddNote(e.target.value)}
+                  placeholder="Catatan opsional"
+                  className="col-span-2 h-9 px-2.5 rounded-[8px] border border-border bg-surface text-[13px]"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={!customAddName.trim() || customAddPrice.trim() === ""}
+                onClick={addCustomProductToDraft}
+                className="h-9 px-3 rounded-[8px] bg-amber-50 border border-amber-200 text-amber-800 font-body-bold text-[12px] disabled:opacity-50"
+              >
+                + Masukkan Produk ke Daftar
+              </button>
+            </div>
+
+            {(() => {
+              const newTotal = draftItems.reduce((s, it) => s + it.price * it.qty, 0);
+              const paid = order.paidAmount ?? 0;
+              const remaining = Math.max(0, newTotal - paid);
+              return (
+                <div className="p-3 rounded-[8px] bg-surface-container-low border border-border flex flex-col gap-1 text-[13px]">
+                  <div className="flex justify-between">
+                    <span className="text-text-secondary">Total Tagihan Baru</span>
+                    <span className="font-body-bold text-primary tabular-nums">{formatRupiah(newTotal)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-text-secondary">Sudah Dibayar (DP)</span>
+                    <span className="font-body-bold text-success-text tabular-nums">{formatRupiah(paid)}</span>
+                  </div>
+                  <div className="flex justify-between pt-1 border-t border-border-subtle">
+                    <span className="font-body-bold text-text-primary">Sisa Tagihan</span>
+                    <span className="font-body-bold text-danger-text tabular-nums">{formatRupiah(remaining)}</span>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="flex gap-2 justify-end pt-1">
+              <button
+                type="button"
+                disabled={editBusy}
+                onClick={() => setEditItemsOpen(false)}
+                className="h-10 px-4 rounded-[8px] border border-border text-text-secondary font-body-bold text-[13px]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={editBusy || draftItems.length === 0}
+                onClick={saveEditedItems}
+                className="h-10 px-4 rounded-[8px] primary-gradient text-white font-body-bold text-[13px] disabled:opacity-50"
+              >
+                {editBusy ? "Menyimpan..." : "Simpan & Update Invoice"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {cameraOpen ? (
         <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex flex-col items-center justify-center gap-3 p-6">

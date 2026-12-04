@@ -45,8 +45,8 @@ export function AppShellClient({
 
   return (
     <PermissionsProvider permissions={permissions}>
-      {/* Sidebar - hanya muncul di lg ke atas */}
-      <div className="hidden lg:block">
+      {/* Sidebar - muncul mulai md (768px / tablet landscape ke atas) */}
+      <div className="hidden md:block">
         <DesktopSidebar
           role={role}
           permissions={permissions}
@@ -59,7 +59,7 @@ export function AppShellClient({
 
       {/* Main content - geser ke kanan sesuai lebar sidebar */}
       <div className={`w-full transition-all duration-300 ${
-        collapsed ? "lg:pl-[72px]" : "lg:pl-[240px]"
+        collapsed ? "md:pl-[72px]" : "md:pl-[240px]"
       }`}>
         {children}
       </div>

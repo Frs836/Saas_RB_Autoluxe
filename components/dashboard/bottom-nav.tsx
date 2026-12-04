@@ -38,7 +38,7 @@ export function BottomNav({ role }: Props) {
   };
 
   return (
-    <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-nav pb-safe clay-nav border-t">
+    <nav className="md:hidden fixed bottom-0 left-0 right-0 z-nav pb-safe clay-nav border-t">
       <div className="flex items-center justify-around h-[var(--nav-h)] px-2">
         {renderItem(items[0])}
         {renderItem(items[1])}

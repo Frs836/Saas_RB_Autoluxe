@@ -181,6 +181,7 @@ export default async function DashboardPage() {
         .select("title, body")
         .eq("recipient_id", profile.id)
         .eq("is_read", false)
+        .is("deleted_at", null)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle(),

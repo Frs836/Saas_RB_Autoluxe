@@ -48,7 +48,8 @@ export function NotificationBell() {
       .from("notifications")
       .select("id, is_read")
       .eq("recipient_id", idProfil.current)
-      .eq("is_read", false);
+      .eq("is_read", false)
+      .is("deleted_at", null);
 
     // Kegagalan tidak mengubah lencana. Menampilkan angka nol saat query
     // gagal sama dengan memberi tahu tidak ada pesan, padahal sebenarnya

@@ -61,7 +61,8 @@ export default async function RootLayout({
         .from("notifications")
         .select("id", { count: "exact", head: true })
         .eq("recipient_id", profile.id)
-        .eq("is_read", false);
+        .eq("is_read", false)
+        .is("deleted_at", null);
       hasUnread = (count ?? 0) > 0;
     } catch {
       // Tidak critical - sidebar tetap render tanpa badge

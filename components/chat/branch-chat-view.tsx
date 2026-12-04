@@ -977,6 +977,17 @@ export function BranchChatView({
               </div>
             </div>
 
+            {isMaintainer && (
+              <button
+                type="button"
+                onClick={() => setClearAllOpen(true)}
+                className="w-full h-10 px-4 rounded-[8px] bg-danger-surface border border-red-200 hover:bg-red-100 text-danger-text font-body-bold text-[13px] flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <Icon name="delete_forever" className="text-[18px]" />
+                Reset / Hapus Semua Chat Grup
+              </button>
+            )}
+
             <div className="divide-y divide-border-subtle">
               {members.map((m) => (
                 <div key={m.id} className="py-2.5 flex items-center gap-3">
@@ -1014,19 +1025,6 @@ export function BranchChatView({
                 </div>
               ))}
             </div>
-
-            {isMaintainer && (
-              <div className="pt-2 border-t border-border-subtle">
-                <button
-                  type="button"
-                  onClick={() => setClearAllOpen(true)}
-                  className="w-full h-10 px-4 rounded-[8px] bg-danger-surface border border-red-200 hover:bg-red-100 text-danger-text font-body-bold text-[13px] flex items-center justify-center gap-1.5"
-                >
-                  <Icon name="delete_forever" className="text-[18px]" />
-                  Hapus Semua Isi Chat (Teks, Foto &amp; VN)
-                </button>
-              </div>
-            )}
           </div>
         </Modal>
       )}

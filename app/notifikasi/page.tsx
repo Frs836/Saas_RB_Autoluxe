@@ -25,6 +25,7 @@ export default async function NotificationPage() {
     .from("notifications")
     .select("id, title, body, category, is_read, payload, created_at")
     .eq("recipient_id", session.id)
+    .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .limit(60);
 

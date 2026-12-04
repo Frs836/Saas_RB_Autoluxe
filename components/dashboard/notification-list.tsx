@@ -163,6 +163,52 @@ export function NotificationList({
     }
   }, [baris, router, sibuk, toast]);
 
+  const hapusSatu = useCallback(
+    async (id: string) => {
+      const prev = baris;
+      setBaris((list) => list.filter((x) => x.id !== id));
+      if (terbuka === id) setTerbuka(null);
+      const supabase = createClient();
+      const { error } = await (supabase as any).rpc("soft_delete_notification", {
+        p_id: id,
+      });
+      if (error) {
+        setBaris(prev);
+        toast.gagal("Gagal menghapus notifikasi", error.message);
+        return;
+      }
+      toast.sukses("Notifikasi dihapus");
+      router.refresh();
+    },
+    [baris, router, terbuka, toast],
+  );
+
+  const hapusSemua = useCallback(async () => {
+    if (sibuk || baris.length === 0) return;
+    if (!window.confirm("Hapus seluruh riwayat notifikasi di akun Anda? (Hanya hilang untuk akun Anda sendiri)")) {
+      return;
+    }
+    setSibuk(true);
+    const prev = baris;
+    setBaris([]);
+    setTerbuka(null);
+    try {
+      const supabase = createClient();
+      const { error } = await (supabase as any).rpc("soft_delete_all_my_notifications");
+      if (error) throw new Error(error.message);
+      toast.sukses("Riwayat notifikasi dibersihkan", "Seluruh notifikasi di akun Anda telah dihapus.");
+      router.refresh();
+    } catch (e) {
+      setBaris(prev);
+      toast.gagal(
+        "Gagal menghapus semua notifikasi",
+        e instanceof Error ? e.message : "Coba lagi.",
+      );
+    } finally {
+      setSibuk(false);
+    }
+  }, [baris, router, sibuk, toast]);
+
   return (
     <div className="px-gutter lg:px-6 pt-4 lg:pt-6 pb-nav-plain lg:pb-8 flex flex-col gap-3">
       <header className="flex items-start justify-between gap-2">
@@ -172,16 +218,29 @@ export function NotificationList({
             {belumDibaca > 0 ? `${belumDibaca} belum dibaca` : "Semua sudah dibaca"}
           </p>
         </div>
-        {bisaTandaiSemua && belumDibaca > 0 ? (
-          <button
-            type="button"
-            onClick={tandaiSemua}
-            disabled={sibuk}
-            className="h-11 px-3.5 rounded-[8px] border border-border bg-surface text-text-secondary font-caption text-caption hover:bg-surface-container transition-colors disabled:opacity-60"
-          >
-            {sibuk ? "Menyimpan..." : "Tandai semua"}
-          </button>
-        ) : null}
+        <div className="flex items-center gap-2 shrink-0">
+          {bisaTandaiSemua && belumDibaca > 0 ? (
+            <button
+              type="button"
+              onClick={tandaiSemua}
+              disabled={sibuk}
+              className="h-10 px-3 rounded-[8px] border border-border bg-surface text-text-secondary font-caption text-caption hover:bg-surface-container transition-colors disabled:opacity-60"
+            >
+              {sibuk ? "Menyimpan..." : "Tandai semua"}
+            </button>
+          ) : null}
+          {baris.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => void hapusSemua()}
+              disabled={sibuk}
+              className="h-10 px-3 rounded-[8px] border border-red-200 bg-danger-surface text-danger-text font-caption text-caption font-body-bold hover:bg-red-100 flex items-center gap-1 transition-colors disabled:opacity-60"
+            >
+              <Icon name="delete_sweep" className="text-[16px]" />
+              Hapus Semua
+            </button>
+          ) : null}
+        </div>
       </header>
 
       <input
@@ -261,6 +320,26 @@ export function NotificationList({
                   <span className="font-micro-badge text-micro-badge text-text-muted">
                     {<WaktuRelatif iso={b.created_at} />}
                   </span>
+                </span>
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Hapus notifikasi ini"
+                  title="Hapus notifikasi ini"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void hapusSatu(b.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void hapusSatu(b.id);
+                    }
+                  }}
+                  className="w-9 h-9 rounded-[8px] text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center shrink-0 transition-colors"
+                >
+                  <Icon name="delete" className="text-[18px]" />
                 </span>
               </button>
             </li>

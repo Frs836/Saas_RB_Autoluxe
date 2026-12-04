@@ -3,7 +3,59 @@
 import { useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Icon } from "@/components/ui/icon";
-import { formatRupiah } from "@/lib/format";
+import { formatRupiah, formatTimeWib } from "@/lib/format";
+import { roleLabel } from "@/lib/rbac";
+
+type CashFlowTx = {
+  id: string;
+  date: string;
+  time_wib?: string;
+  created_at?: string;
+  type: string;
+  amount: number;
+  category: string;
+  description: string | null;
+  payment_method: string;
+  order_id: string | null;
+  actor_name?: string;
+};
+
+type ShiftBreakdown = {
+  group_key: string;
+  handoff_id: string | null;
+  shift_name: string;
+  cashier_name: string;
+  cashier_role: string;
+  closed_by_name: string | null;
+  opened_at: string | null;
+  closed_at: string | null;
+  status: string;
+  opening_cash: number;
+  actual_cash: number | null;
+  expected_cash: number | null;
+  difference: number | null;
+  masuk: number;
+  keluar: number;
+  net: number;
+  cash_in: number;
+  cash_out: number;
+  qris_in: number;
+  qris_out: number;
+  transfer_in: number;
+  transfer_out: number;
+  transactions: CashFlowTx[];
+};
+
+type DailyBreakdown = {
+  date: string;
+  masuk: number;
+  keluar: number;
+  net: number;
+  cash_in: number;
+  qris_in: number;
+  transfer_in: number;
+  shifts: ShiftBreakdown[];
+};
 
 type CashFlowReport = {
   period: { from: string; to: string };
@@ -12,11 +64,8 @@ type CashFlowReport = {
   net_cash: number;
   by_method: { method: string; masuk: number; keluar: number; count_in?: number; count_out?: number }[];
   daily: { date: string; masuk: number; keluar: number; net: number }[];
-  transactions: {
-    id: string; date: string; type: string; amount: number;
-    category: string; description: string | null;
-    payment_method: string; order_id: string | null;
-  }[];
+  daily_breakdown?: DailyBreakdown[];
+  transactions: CashFlowTx[];
   generated_at: string;
 };
 
@@ -42,9 +91,22 @@ export function CashFlowView({
   const [from,    setFrom]    = useState(defaultFrom);
   const [to,      setTo]      = useState(defaultTo);
   const [showTx,  setShowTx]  = useState(false);
+  const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>(() => {
+    const firstDate = initialReport?.daily_breakdown?.[0]?.date;
+    return firstDate ? { [firstDate]: true } : {};
+  });
+  const [expandedShifts, setExpandedShifts] = useState<Record<string, boolean>>({});
   const [methodFilter, setMethodFilter] = useState<"all" | "cash" | "qris" | "bank_transfer">("all");
   const [error,   setError]   = useState<string | null>(initErr);
   const [pending, startTransition] = useTransition();
+
+  function toggleDate(dateKey: string) {
+    setExpandedDates((prev) => ({ ...prev, [dateKey]: !prev[dateKey] }));
+  }
+
+  function toggleShift(shiftKey: string) {
+    setExpandedShifts((prev) => ({ ...prev, [shiftKey]: !prev[shiftKey] }));
+  }
 
   function applyPreset(p: "bulan_ini"|"bulan_lalu"|"3bulan"|"tahun_ini") {
     const now = new Date();
@@ -115,7 +177,30 @@ export function CashFlowView({
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(dailyData), "Trend Harian");
 
-    // Sheet 4: Detail Transaksi
+    // Sheet 4: Rekap Per Tanggal (24 Jam) & Shift
+    const shiftRows: (string | number)[][] = [
+      ["Tanggal", "Shift", "Kasir", "Jam Buka", "Jam Tutup", "Tunai Masuk", "QRIS Masuk", "Transfer Masuk", "Total Masuk", "Total Keluar", "Net"],
+    ];
+    for (const day of report.daily_breakdown ?? []) {
+      for (const sh of day.shifts ?? []) {
+        shiftRows.push([
+          day.date,
+          sh.shift_name,
+          sh.cashier_name,
+          sh.opened_at ? formatTimeWib(sh.opened_at) : "-",
+          sh.closed_at ? formatTimeWib(sh.closed_at) : (sh.status === "open" ? "Aktif" : "-"),
+          sh.cash_in,
+          sh.qris_in,
+          sh.transfer_in,
+          sh.masuk,
+          sh.keluar,
+          sh.net,
+        ]);
+      }
+    }
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(shiftRows), "Rekap Per Shift");
+
+    // Sheet 5: Detail Transaksi
     const txData = [
       ["Tanggal", "Jenis", "Kategori", "Keterangan", "Metode", "Jumlah"],
       ...(report.transactions ?? []).map((t) => [
@@ -276,6 +361,229 @@ export function CashFlowView({
                           <span className="font-bold text-text-primary tabular-nums">{formatRupiah(m.masuk - m.keluar)}</span>
                         </div>
                       </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Rincian Harian 24 Jam (WIB) & Dropdown Per Shift */}
+          {(report.daily_breakdown ?? []).length > 0 && (
+            <div className="clay-card p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Icon name="calendar_month" className="text-primary text-[20px]" />
+                  <div>
+                    <h3 className="font-headline-2 text-headline-2 text-text-primary">
+                      Detail Keuangan Harian (24 Jam WIB) &amp; Shift
+                    </h3>
+                    <p className="font-caption text-[11px] text-text-muted">
+                      Klik tanggal untuk buka rincian shift kasir, lalu klik shift untuk lihat tiap transaksi
+                    </p>
+                  </div>
+                </div>
+                <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+                  {(
+                    [
+                      { key: "all", label: "Semua" },
+                      { key: "cash", label: "Tunai" },
+                      { key: "qris", label: "QRIS" },
+                      { key: "bank_transfer", label: "Transfer" },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setMethodFilter(f.key)}
+                      className={`px-3 py-1 text-xs rounded-full border transition-all ${
+                        methodFilter === f.key
+                          ? "bg-primary text-white border-primary shadow-sm"
+                          : "bg-surface-variant text-text-secondary border-border-subtle hover:bg-surface"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2.5">
+                {report.daily_breakdown!.map((day) => {
+                  const isDayOpen = Boolean(expandedDates[day.date]);
+                  return (
+                    <div
+                      key={day.date}
+                      className="rounded-[10px] border border-border overflow-hidden bg-surface"
+                    >
+                      {/* Level 1: Header Tanggal (24 Jam WIB) */}
+                      <button
+                        type="button"
+                        onClick={() => toggleDate(day.date)}
+                        className="w-full px-3.5 py-3 flex items-center justify-between gap-3 bg-surface-container-low/70 hover:bg-surface-container-low text-left transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Icon
+                            name={isDayOpen ? "expand_more" : "chevron_right"}
+                            className="text-text-secondary text-[20px] shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-body-bold text-[13px] text-text-primary truncate">
+                              {new Intl.DateTimeFormat("id-ID", {
+                                weekday: "long",
+                                day: "numeric",
+                                month: "short",
+                                year: "numeric",
+                                timeZone: "Asia/Jakarta",
+                              }).format(new Date(`${day.date}T12:00:00+07:00`))}
+                            </p>
+                            <div className="flex items-center gap-2 flex-wrap text-[11px] text-text-muted mt-0.5 tabular-nums">
+                              <span>Tunai: {formatRupiah(day.cash_in)}</span>
+                              <span>•</span>
+                              <span>QRIS: {formatRupiah(day.qris_in)}</span>
+                              <span>•</span>
+                              <span>Transfer: {formatRupiah(day.transfer_in)}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 tabular-nums">
+                          <p className={`font-body-bold text-[13px] ${day.net >= 0 ? "text-success-text" : "text-danger-text"}`}>
+                            {day.net >= 0 ? "+" : ""}{formatRupiah(day.net)}
+                          </p>
+                          <p className="text-[11px] text-text-muted">
+                            +{formatRupiah(day.masuk)} / -{formatRupiah(day.keluar)}
+                          </p>
+                        </div>
+                      </button>
+
+                      {/* Level 2: Daftar Shift pada Tanggal Tersebut */}
+                      {isDayOpen && (
+                        <div className="p-2.5 flex flex-col gap-2 border-t border-border-subtle bg-surface">
+                          {(day.shifts ?? []).map((sh) => {
+                            const shiftCompositeKey = `${day.date}:${sh.group_key}`;
+                            const isShiftOpen = Boolean(expandedShifts[shiftCompositeKey]);
+                            const openStr = sh.opened_at ? `${formatTimeWib(sh.opened_at)} WIB` : "-";
+                            const closeStr = sh.closed_at
+                              ? `${formatTimeWib(sh.closed_at)} WIB`
+                              : sh.status === "open"
+                                ? "Masih Buka"
+                                : "-";
+
+                            const shiftTxs = (sh.transactions ?? []).filter((tx) =>
+                              methodFilter === "all" ? true : tx.payment_method === methodFilter,
+                            );
+
+                            return (
+                              <div
+                                key={shiftCompositeKey}
+                                className="rounded-[8px] border border-border-subtle overflow-hidden"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => toggleShift(shiftCompositeKey)}
+                                  className="w-full px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface-variant/40 hover:bg-surface-variant/70 text-left transition-colors"
+                                >
+                                  <div className="flex items-start gap-2 min-w-0">
+                                    <Icon
+                                      name={isShiftOpen ? "expand_more" : "chevron_right"}
+                                      className="text-text-muted text-[18px] shrink-0 mt-0.5"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-body-bold text-[12px] text-text-primary">
+                                          {sh.shift_name}
+                                        </span>
+                                        <span className="text-[11px] text-text-secondary">
+                                          • {sh.cashier_name} ({sh.cashier_role !== "-" ? roleLabel(sh.cashier_role) : "Non-Shift"})
+                                        </span>
+                                        {sh.status === "open" && (
+                                          <span className="px-1.5 py-0.5 rounded bg-success-surface text-success-text text-[10px] font-body-bold">
+                                            Aktif
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="text-[11px] text-text-muted tabular-nums mt-0.5">
+                                        {sh.status === "outside"
+                                          ? "Transaksi di luar shift aktif / kas titipan"
+                                          : `Jam Shift: ${openStr} s/d ${closeStr}${sh.opening_cash > 0 ? ` • Kas Awal: ${formatRupiah(sh.opening_cash)}` : ""}`}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0 pl-6 sm:pl-0 tabular-nums">
+                                    <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                      Cash: {formatRupiah(sh.cash_in)}
+                                    </span>
+                                    <span className="text-[11px] px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200">
+                                      QRIS: {formatRupiah(sh.qris_in)}
+                                    </span>
+                                    <span className="text-[11px] px-2 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200">
+                                      TF: {formatRupiah(sh.transfer_in)}
+                                    </span>
+                                  </div>
+                                </button>
+
+                                {/* Level 3: Daftar Transaksi Shift */}
+                                {isShiftOpen && (
+                                  <div className="px-3 py-2 border-t border-border-subtle bg-surface flex flex-col gap-2">
+                                    {sh.status === "closed" && sh.actual_cash !== null && (
+                                      <div className="flex flex-wrap gap-3 text-[11px] text-text-secondary bg-surface-container-low rounded-[6px] px-2.5 py-1.5 tabular-nums">
+                                        <span>Kas Diharapkan: <b>{formatRupiah(sh.expected_cash ?? 0)}</b></span>
+                                        <span>Setoran Fisik: <b>{formatRupiah(sh.actual_cash)}</b></span>
+                                        <span>
+                                          Selisih:{" "}
+                                          <b className={(sh.difference ?? 0) === 0 ? "text-success-text" : "text-warning-text"}>
+                                            {formatRupiah(sh.difference ?? 0)}
+                                          </b>
+                                        </span>
+                                        {sh.closed_by_name && <span>Ditutup: <b>{sh.closed_by_name}</b></span>}
+                                      </div>
+                                    )}
+
+                                    {shiftTxs.length === 0 ? (
+                                      <p className="py-2 text-center text-[11px] text-text-muted">
+                                        Tidak ada transaksi untuk filter metode pembayaran ini.
+                                      </p>
+                                    ) : (
+                                      <div className="divide-y divide-border-subtle">
+                                        {shiftTxs.map((tx) => {
+                                          const isCash = tx.payment_method === "cash";
+                                          const isQris = tx.payment_method === "qris";
+                                          const badgeStyle = isCash
+                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                            : isQris
+                                              ? "bg-sky-50 text-sky-700 border-sky-200"
+                                              : "bg-purple-50 text-purple-700 border-purple-200";
+                                          return (
+                                            <div key={tx.id} className="py-2 flex items-center justify-between gap-2">
+                                              <div className="min-w-0 flex-1">
+                                                <p className="font-caption text-[12px] text-text-primary truncate">
+                                                  {tx.description || tx.category}
+                                                </p>
+                                                <p className="text-[11px] text-text-muted tabular-nums">
+                                                  {tx.time_wib ? `${tx.time_wib} WIB` : tx.date} • {tx.category}
+                                                  {tx.actor_name ? ` • Oleh ${tx.actor_name}` : ""}
+                                                </p>
+                                              </div>
+                                              <div className="flex items-center gap-2 shrink-0">
+                                                <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${badgeStyle}`}>
+                                                  {METHOD_LABEL[tx.payment_method] ?? tx.payment_method}
+                                                </span>
+                                                <span className={`font-body-bold text-[12px] tabular-nums ${tx.type === "in" ? "text-success-text" : "text-danger-text"}`}>
+                                                  {tx.type === "in" ? "+" : "-"}{formatRupiah(tx.amount)}
+                                                </span>
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

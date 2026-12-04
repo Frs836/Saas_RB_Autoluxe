@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { can } from "@/lib/rbac";
+import { canSession, getSessionProfile } from "@/lib/rbac-guard";
 
 export type BranchSettingsResult =
   | { ok: true; message: string }
@@ -32,22 +32,13 @@ type Payload = {
 
 export async function saveBranchSettings(payload: Payload): Promise<BranchSettingsResult> {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const session = await getSessionProfile();
+  if (!session) redirect("/login");
 
-  if (!user) redirect("/login");
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("auth_id", user.id)
-    .maybeSingle();
-
-  if (!profile || !can(profile.role, "branch.manage")) {
+  if (!canSession(session, "branch.manage")) {
     return {
       ok: false,
-      message: "Hanya owner dan maintainer yang bisa mengubah konfigurasi cabang.",
+      message: "Peran Anda tidak berwenang mengubah konfigurasi cabang.",
     };
   }
 

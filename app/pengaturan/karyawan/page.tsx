@@ -8,7 +8,7 @@ import { getSessionProfile } from "@/lib/rbac-guard";
 
 
 export default async function StaffSchedulePage() {
-  const session = await requirePermission("branch.manage");
+  const session = await requirePermission("staff.manage");
 
   if (!session) {
     redirect("/login");

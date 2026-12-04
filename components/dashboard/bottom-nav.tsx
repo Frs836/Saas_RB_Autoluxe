@@ -8,6 +8,7 @@ import {
   type NavItem,
   type Role,
 } from "@/lib/rbac";
+import { useRolePermissions } from "@/components/rbac/permissions-context";
 import { Icon } from "@/components/ui/icon";
 
 type Props = {
@@ -16,8 +17,9 @@ type Props = {
 
 export function BottomNav({ role }: Props) {
   const pathname = usePathname();
-  const items = bottomNavFor(role);
-  const showFab = showCreateOrderFab(role);
+  const permissions = useRolePermissions();
+  const items = bottomNavFor(role, permissions);
+  const showFab = showCreateOrderFab(role, permissions);
 
   const renderItem = (item: NavItem) => {
     const active = pathname.startsWith(item.href);

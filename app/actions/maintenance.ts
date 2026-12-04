@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { getSessionProfile } from "@/lib/rbac-guard";
+import { canSession, getSessionProfile } from "@/lib/rbac-guard";
 
 type ActionResult<T = unknown> =
   | { ok: true; data: T }
@@ -13,8 +13,8 @@ async function verifyMaintainerRole() {
   if (!session) {
     throw new Error("Sesi tidak valid. Silakan login kembali.");
   }
-  if (session.role !== "maintainer" && session.role !== "owner") {
-    throw new Error(`Akses ditolak: Hanya Maintainer dan Owner yang memiliki akses (Role Anda: ${session.role}).`);
+  if (!canSession(session, "system.maintenance")) {
+    throw new Error(`Akses ditolak: Peran ${session.role} tidak memiliki izin maintenance sistem.`);
   }
   return session;
 }

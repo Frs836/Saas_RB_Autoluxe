@@ -3,20 +3,11 @@ import { createClient } from "@/lib/supabase/server";
 import { BottomNav } from "@/components/dashboard/bottom-nav";
 import { SubPageHeader } from "@/components/pos/sub-page-header";
 import { MaintenanceView } from "@/components/maintenance/maintenance-view";
-import { getSessionProfile } from "@/lib/rbac-guard";
+import { requirePermission } from "@/lib/rbac-guard";
 import { maintainerPingBenchmarkAction } from "@/app/actions/maintenance";
 
 export default async function MaintenancePage() {
-  const session = await getSessionProfile();
-
-  if (!session) {
-    redirect("/login");
-  }
-
-  // Khusus Maintainer & Owner
-  if (session.role !== "maintainer" && session.role !== "owner") {
-    redirect("/dashboard");
-  }
+  const session = await requirePermission("system.maintenance");
 
   const supabase = await createClient();
 

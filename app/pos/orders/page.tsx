@@ -45,7 +45,7 @@ export default async function OrderQueuePage() {
     team: (o.team as TeamMember[]) ?? [],
   })) as QueueOrder[];
 
-  const canManage = can(session.role, "order.manage_status");
+  const canManage = can(session.role, "order.manage_status", session.permissions);
 
   return (
     <div className="flex flex-col w-full min-h-screen pb-nav-plain lg:pb-8">
@@ -60,7 +60,7 @@ export default async function OrderQueuePage() {
       <OrderQueue
         orders={queueOrders}
         canManage={canManage}
-        canStartWork={can(session.role, "order.start_work")}
+        canStartWork={can(session.role, "order.start_work", session.permissions)}
         role={session.role}
       />
       <BottomNav role={session.role} />

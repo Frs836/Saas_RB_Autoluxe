@@ -5,6 +5,9 @@ import { createClient } from "@/lib/supabase/server";
 import { USER_EMAIL_HEADER, USER_ID_HEADER } from "@/lib/session-headers";
 import {
   can,
+  PERMISSIONS,
+  ROLE_PERMISSIONS,
+  ROLES,
   toRole,
   type Permission,
   type Role,
@@ -23,6 +26,7 @@ export type SessionProfile = {
   email: string;
   fullName: string;
   role: Role;
+  permissions: Permission[];
   /** Cabang yang sedang aktif. null ketika cakupan "seluruh cabang". */
   branchId: string | null;
   /** Cabang penempatan tetap milik pengguna ini. */
@@ -59,6 +63,66 @@ export type SessionLookup =
  * Dibungkus `cache` supaya satu permintaan render hanya sekali menyentuh
  * database, seberapa banyak pun komponen memanggilnya.
  */
+const VALID_PERMS = new Set<string>(PERMISSIONS);
+const LOCKED_SUPER_PERMS: readonly Permission[] = [
+  "system.permissions",
+  "system.maintenance",
+  "staff.manage",
+];
+
+/**
+ * Mengambil peta izin aktif seluruh role dari database sekali per render.
+ * Jatuh kembali ke ROLE_PERMISSIONS statis jika kueri belum tersedia.
+ */
+export const loadRolePermissionsMap = cache(
+  async (): Promise<Record<Role, Permission[]>> => {
+    const fallback = Object.fromEntries(
+      ROLES.map((r) => [r, [...ROLE_PERMISSIONS[r]]]),
+    ) as Record<Role, Permission[]>;
+
+    try {
+      const supabase = await createClient();
+      const { data, error } = await (supabase as any)
+        .from("role_permissions")
+        .select("role, permission_key, enabled");
+
+      if (error || !data || data.length === 0) return fallback;
+
+      const byRole = Object.fromEntries(
+        ROLES.map((r) => [r, [] as Permission[]]),
+      ) as Record<Role, Permission[]>;
+      const seenRole = new Set<Role>();
+
+      for (const row of data as Array<{
+        role: string;
+        permission_key: string;
+        enabled: boolean;
+      }>) {
+        if (!ROLES.includes(row.role as Role)) continue;
+        const r = row.role as Role;
+        seenRole.add(r);
+        if (row.enabled && VALID_PERMS.has(row.permission_key)) {
+          byRole[r].push(row.permission_key as Permission);
+        }
+      }
+
+      for (const r of ROLES) {
+        if (!seenRole.has(r)) {
+          byRole[r] = fallback[r];
+        } else if (r === "owner" || r === "maintainer") {
+          for (const locked of LOCKED_SUPER_PERMS) {
+            if (!byRole[r].includes(locked)) byRole[r].push(locked);
+          }
+        }
+      }
+
+      return byRole;
+    } catch {
+      return fallback;
+    }
+  },
+);
+
 export const lookupSession = cache(async (): Promise<SessionLookup> => {
   const supabase = await createClient();
 
@@ -99,7 +163,9 @@ export const lookupSession = cache(async (): Promise<SessionLookup> => {
   if (!data) return { kind: "no-profile", email };
 
   const role = toRole(data.role);
-  const canSwitchBranch = can(role, "branch.switch");
+  const roleMap = await loadRolePermissionsMap();
+  const permissions = roleMap[role] ?? [...ROLE_PERMISSIONS[role]];
+  const canSwitchBranch = permissions.includes("branch.switch");
   const homeBranchId = (data.branch_id as string | null) ?? null;
 
   let branchId = homeBranchId;
@@ -142,6 +208,7 @@ export const lookupSession = cache(async (): Promise<SessionLookup> => {
       email,
       fullName: data.full_name ?? email ?? "Staf",
       role,
+      permissions,
       branchId,
       homeBranchId,
       branchScope,
@@ -157,6 +224,14 @@ export async function getSessionProfile(): Promise<SessionProfile | null> {
   return result.kind === "ok" ? result.profile : null;
 }
 
+export function canSession(
+  session: SessionProfile | null | undefined,
+  permission: Permission,
+): boolean {
+  if (!session) return false;
+  return session.permissions.includes(permission);
+}
+
 /**
  * Gerbang halaman: redirect ke /login bila belum masuk, ke /dashboard bila
  * role tidak punya izin, sebelum halaman menjalankan query apa pun.
@@ -169,7 +244,7 @@ export async function requirePermission(
 
   if (!profile) redirect("/login");
 
-  if (!can(profile.role, permission)) redirect(redirectTo);
+  if (!can(profile.role, permission, profile.permissions)) redirect(redirectTo);
 
   return profile;
 }

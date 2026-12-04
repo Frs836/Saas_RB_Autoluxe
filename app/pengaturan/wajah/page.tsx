@@ -9,7 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 
 
 export default async function FaceVerificationPage() {
-  const session = await requirePermission("branch.manage");
+  const session = await requirePermission("staff.manage");
 
   const supabase = await createClient();
 

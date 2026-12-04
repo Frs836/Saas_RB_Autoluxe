@@ -80,6 +80,7 @@ export default async function RootLayout({
               // User sudah login - render dengan sidebar di desktop
               <AppShellClient
                 role={profile.role}
+                permissions={profile.permissions}
                 fullName={profile.fullName}
                 branchName={
                   profile.branchScope === "all"

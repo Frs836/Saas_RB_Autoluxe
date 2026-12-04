@@ -74,7 +74,7 @@ export default async function PosPage() {
         services={services}
         teamOptions={teamOptions}
         branchName={branchName}
-        canCreate={can(profile.role, "pos.create")}
+        canCreate={can(profile.role, "pos.create", profile.permissions)}
         role={profile.role}
         roleLabel={roleLabel(profile.role)}
       />

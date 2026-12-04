@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
@@ -165,6 +166,30 @@ export function MaintenanceView({
             ))}
           </select>
         </div>
+      </section>
+
+      {/* ─── Pintasan Pengaturan Hak Akses per Role ─── */}
+      <section className="clay-card p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-brand-50/60 border border-brand-200 rounded-[10px]">
+        <div className="flex items-start sm:items-center gap-3">
+          <div className="w-11 h-11 rounded-[10px] primary-gradient text-white flex items-center justify-center shrink-0 shadow-sm">
+            <Icon name="admin_panel_settings" className="text-[22px]" />
+          </div>
+          <div>
+            <h2 className="font-body-bold text-body-bold text-text-primary">
+              Pengaturan Hak Akses per Role
+            </h2>
+            <p className="font-caption text-caption text-text-secondary mt-0.5">
+              Atur izin Read, Create, Update, Delete, Approve, POS, dan Kasir Shift untuk tiap role secara dinamis.
+            </p>
+          </div>
+        </div>
+        <Link
+          href="/pengaturan/hak-akses"
+          className="w-full sm:w-auto h-11 px-5 rounded-[8px] primary-gradient clay-glow text-white font-body-bold text-body-bold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity shrink-0 shadow-sm"
+        >
+          <Icon name="tune" className="text-[18px]" />
+          Kelola Hak Akses Role
+        </Link>
       </section>
 
       {/* ─── Speed & Database Performance Diagnostic Box ─── */}

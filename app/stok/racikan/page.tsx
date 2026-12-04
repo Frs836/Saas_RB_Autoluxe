@@ -213,15 +213,7 @@ export default async function RacikanPage() {
     };
   });
 
-  // Hak kelola racikan: owner, maintainer, maintener, manager, finance
-  const userRole = session.role as string;
-  const canManage = [
-    "owner",
-    "maintainer",
-    "maintener",
-    "manager",
-    "finance",
-  ].includes(userRole);
+  const canManage = can(session.role, "stock.approve", session.permissions);
 
   // Fetch branch name for header
   const branchRes = effectiveBranchId

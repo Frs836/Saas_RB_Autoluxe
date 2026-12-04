@@ -7,7 +7,7 @@ import { requirePermission, scopedBranchId } from "@/lib/rbac-guard";
 export const metadata = { title: "Laporan Komisi - RB AUTOLUXE" };
 
 export default async function KomisiPage() {
-  const session = await requirePermission("reports.branch");
+  const session = await requirePermission("reports.komisi");
   const supabase = await createClient();
   const branchId = scopedBranchId(session);
 

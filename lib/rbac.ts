@@ -95,12 +95,112 @@ export const PERMISSIONS = [
   "branch.switch",
   "branch.manage",
   "system.maintenance",
+  "system.permissions",
 
   /* Komisi */
   "commission.manage",   // setting tarif komisi per karyawan
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
+
+export type PermissionModule = {
+  id: string;
+  title: string;
+  description: string;
+  items: {
+    key: Permission;
+    label: string;
+    actionType: "Read" | "Create" | "Update" | "Delete" | "Approve" | "Scope";
+  }[];
+};
+
+export const PERMISSION_MODULES: readonly PermissionModule[] = [
+  {
+    id: "pos_order",
+    title: "POS & Order",
+    description: "Pembuatan order kasir, pengelolaan antrean, tim teknisi, dan pembatalan",
+    items: [
+      { key: "pos.create", label: "Buat Order POS", actionType: "Create" },
+      { key: "order.start_work", label: "Klaim & Mulai Pengerjaan Unit", actionType: "Update" },
+      { key: "order.manage_status", label: "Kelola Antrean & Tim Teknisi", actionType: "Update" },
+      { key: "order.cancel", label: "Batalkan Order", actionType: "Delete" },
+      { key: "warranty.manage", label: "Kelola Garansi & Klaim", actionType: "Approve" },
+      { key: "whatsapp.draft", label: "Kirim Draft WhatsApp Pelanggan", actionType: "Create" },
+    ],
+  },
+  {
+    id: "inspeksi_qc",
+    title: "Inspeksi & Quality Control",
+    description: "Dokumentasi foto unit masuk/hasil serta persetujuan QC Coating",
+    items: [
+      { key: "inspection.upload", label: "Upload Foto Inspeksi Unit", actionType: "Create" },
+      { key: "inspection.delete_any", label: "Hapus Foto Inspeksi Staf Lain", actionType: "Delete" },
+      { key: "qc.review", label: "Approve / Tolak QC Review", actionType: "Approve" },
+    ],
+  },
+  {
+    id: "kas_shift",
+    title: "Kasir, Shift & Pembayaran",
+    description: "Serah terima kas shift, kas keluar operasional, dan pelunasan DP/Bayar Nanti",
+    items: [
+      { key: "cash.shift_manage", label: "Buka & Tutup Kasir Shift", actionType: "Update" },
+      { key: "cash.record_payment", label: "Terima Pembayaran DP / Pelunasan", actionType: "Create" },
+      { key: "cash.petty_manage", label: "Catat Kas Keluar / Petty Cash", actionType: "Create" },
+      { key: "cash.view_branch", label: "Lihat Total Kas Cabang", actionType: "Read" },
+      { key: "cash.view_own_hold", label: "Lihat Kas Titipan Pribadi", actionType: "Read" },
+    ],
+  },
+  {
+    id: "stok_gudang",
+    title: "Stok Bahan & Racikan",
+    description: "Klaim pemakaian bahan, persetujuan stok, racikan, dan opname bulanan",
+    items: [
+      { key: "stock.claim", label: "Ajukan Klaim Pemakaian Stok", actionType: "Create" },
+      { key: "stock.approve", label: "Kelola Stok, Approve Klaim & Opname", actionType: "Approve" },
+    ],
+  },
+  {
+    id: "sdm_absensi",
+    title: "Absensi, Kehadiran & Izin",
+    description: "Absen biometrik, pengajuan izin/cuti, rekap staf, dan lokasi GPS cabang",
+    items: [
+      { key: "attendance.self", label: "Absensi Harian Pribadi", actionType: "Create" },
+      { key: "time_off.request", label: "Ajukan Izin, Cuti & Sakit", actionType: "Create" },
+      { key: "attendance.audit", label: "Lihat Rekap Kehadiran Staf", actionType: "Read" },
+      { key: "time_off.decide", label: "Setujui / Tolak Izin & Cuti", actionType: "Approve" },
+      { key: "attendance.manage_location", label: "Atur Titik Lokasi GPS Absen", actionType: "Update" },
+    ],
+  },
+  {
+    id: "laporan",
+    title: "Laporan & Analitik",
+    description: "Laporan cabang, eksekutif, omzet, arus kas, komisi, dan log aktivitas",
+    items: [
+      { key: "reports.self", label: "Statistik & Komisi Pribadi", actionType: "Read" },
+      { key: "reports.branch", label: "Laporan Cabang, Invoice & HPP", actionType: "Read" },
+      { key: "reports.omset", label: "Ringkasan Omzet", actionType: "Read" },
+      { key: "reports.cashflow", label: "Laporan Arus Kas & Ekspor Excel", actionType: "Read" },
+      { key: "reports.komisi", label: "Laporan Komisi Seluruh Staf", actionType: "Read" },
+      { key: "reports.executive", label: "Analitik Eksekutif Lintas Cabang", actionType: "Read" },
+      { key: "reports.audit", label: "Log Aktivitas / Audit Trail", actionType: "Read" },
+    ],
+  },
+  {
+    id: "administrasi",
+    title: "Pengaturan & Administrasi",
+    description: "Pengaturan cabang, akun staf, jasa POS, resep, komisi, dan sistem",
+    items: [
+      { key: "branch.switch", label: "Pindah / Pantau Lintas Cabang", actionType: "Scope" },
+      { key: "branch.manage", label: "Kelola Pengaturan Cabang", actionType: "Update" },
+      { key: "staff.manage", label: "Kelola Akun Staf & Verifikasi Wajah", actionType: "Update" },
+      { key: "services.manage", label: "Kelola Jasa POS & Resep Bahan", actionType: "Update" },
+      { key: "commission.manage", label: "Atur Tarif Komisi Karyawan", actionType: "Update" },
+      { key: "data.import", label: "Impor Data Massal (Excel)", actionType: "Create" },
+      { key: "system.maintenance", label: "Maintenance & Speed Test", actionType: "Scope" },
+      { key: "system.permissions", label: "Atur Hak Akses per Role", actionType: "Scope" },
+    ],
+  },
+];
 
 /**
  * Matriks izin per role.
@@ -122,6 +222,8 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "inspection.upload",
     "stock.claim",
     "cash.view_own_hold",
+    "cash.shift_manage",
+    "cash.record_payment",
     "reports.self",
   ],
   kepala_karyawan: [
@@ -138,6 +240,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "stock.approve",
     "cash.view_own_hold",
     "cash.shift_manage",
+    "cash.record_payment",
     "warranty.manage",
     "reports.self",
   ],
@@ -164,7 +267,10 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "attendance.self",
     "attendance.audit",
     "time_off.request",
+    "pos.create",
     "cash.view_branch",
+    "cash.shift_manage",
+    "cash.record_payment",
     "reports.branch",
     "reports.executive",
     "reports.omset",
@@ -234,6 +340,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "reports.cashflow",
     "data.import",
     "system.maintenance",
+    "system.permissions",
     "commission.manage",
   ],
   owner: [
@@ -268,16 +375,26 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "reports.cashflow",
     "data.import",
     "system.maintenance",
+    "system.permissions",
     "commission.manage",
   ],
 };
 
-export function can(role: unknown, permission: Permission): boolean {
-  return ROLE_PERMISSIONS[toRole(role)].includes(permission);
+export function can(
+  role: unknown,
+  permission: Permission,
+  overridePermissions?: readonly Permission[] | null,
+): boolean {
+  const list = overridePermissions ?? ROLE_PERMISSIONS[toRole(role)];
+  return list.includes(permission);
 }
 
-export function canAny(role: unknown, permissions: readonly Permission[]): boolean {
-  return permissions.some((permission) => can(role, permission));
+export function canAny(
+  role: unknown,
+  permissions: readonly Permission[],
+  overridePermissions?: readonly Permission[] | null,
+): boolean {
+  return permissions.some((permission) => can(role, permission, overridePermissions));
 }
 
 /** Selisih struktural antara dua role, dipakai audit UI. */
@@ -389,14 +506,20 @@ export const BOTTOM_NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
   owner:           [NAV_BERANDA, NAV_ANTREAN,  NAV_LAPORAN, NAV_PROFIL ],
 };
 
-export function bottomNavFor(role: unknown): NavItem[] {
+export function bottomNavFor(
+  role: unknown,
+  overridePermissions?: readonly Permission[] | null,
+): NavItem[] {
   return BOTTOM_NAV_BY_ROLE[toRole(role)].filter(
-    (item) => item.permission === null || can(role, item.permission),
+    (item) => item.permission === null || can(role, item.permission, overridePermissions),
   );
 }
 
-export function showCreateOrderFab(role: unknown): boolean {
-  return can(role, "pos.create");
+export function showCreateOrderFab(
+  role: unknown,
+  overridePermissions?: readonly Permission[] | null,
+): boolean {
+  return can(role, "pos.create", overridePermissions);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -429,9 +552,12 @@ const QUICK_ACTIONS: readonly QuickAction[] = [
   { icon: "event_busy", label: "Izin Shift", href: "/izin", permission: "time_off.request" },
 ];
 
-export function quickActionsFor(role: unknown): QuickAction[] {
-  const active = QUICK_ACTIONS.filter((action) => !action.disabled && can(role, action.permission));
-  const teaser = QUICK_ACTIONS.filter((action) => action.disabled && can(role, action.permission));
+export function quickActionsFor(
+  role: unknown,
+  overridePermissions?: readonly Permission[] | null,
+): QuickAction[] {
+  const active = QUICK_ACTIONS.filter((action) => !action.disabled && can(role, action.permission, overridePermissions));
+  const teaser = QUICK_ACTIONS.filter((action) => action.disabled && can(role, action.permission, overridePermissions));
   return [...active, ...teaser].slice(0, 4);
 }
 
@@ -451,8 +577,9 @@ export type ProfileMenuItem = {
 export const PROFILE_MENU: readonly ProfileMenuItem[] = [
   // Staf & Cabang
   { label: "Pengaturan Cabang", caption: "Alamat, titik GPS & jam operasional", icon: "tune", href: "/pengaturan/cabang", permission: "branch.manage", category: "staf_cabang" },
-  { label: "Kelola Staf", caption: "Foto, jabatan, jadwal, dan pindah cabang", icon: "schedule", href: "/pengaturan/karyawan", permission: "branch.manage", category: "staf_cabang" },
-  { label: "Data Wajah Staf", caption: "Tinjau sampel wajah staf", icon: "face_retouching_natural", href: "/pengaturan/wajah", permission: "branch.manage", category: "staf_cabang" },
+  { label: "Kelola Staf", caption: "Foto, jabatan, jadwal, dan pindah cabang", icon: "schedule", href: "/pengaturan/karyawan", permission: "staff.manage", category: "staf_cabang" },
+  { label: "Data Wajah Staf", caption: "Tinjau sampel wajah staf", icon: "face_retouching_natural", href: "/pengaturan/wajah", permission: "staff.manage", category: "staf_cabang" },
+  { label: "Hak Akses Role", caption: "Atur izin akses fitur per role", icon: "admin_panel_settings", href: "/pengaturan/hak-akses", permission: "system.permissions", category: "staf_cabang" },
   { label: "Kelola Jasa POS", caption: "Nama, harga per ukuran, dan status", icon: "edit_note", href: "/pengaturan/jasa", permission: "services.manage", category: "staf_cabang" },
   { label: "Resep Bahan Jasa", caption: "Bahan gudang yang terpotong saat checkout", icon: "inventory_2", href: "/pengaturan/resep", permission: "services.manage", category: "staf_cabang" },
   { label: "Pengaturan Komisi", caption: "Tarif komisi per karyawan (% atau flat)", icon: "percent", href: "/pengaturan/komisi", permission: "commission.manage", category: "staf_cabang" },
@@ -481,16 +608,15 @@ export const PROFILE_MENU: readonly ProfileMenuItem[] = [
   { label: "Izin, Cuti & Sakit", caption: "Ajukan dan pantau pengajuan", icon: "event_busy", href: "/izin", permission: "time_off.request", category: "kehadiran" },
   { label: "Rekap Kehadiran Staf", caption: "Kalender bulanan, rekap 3 bulan, ekspor Excel", icon: "groups", href: "/rekap", permission: "attendance.audit", category: "kehadiran" },
   // Layanan & Order
-  { label: "POS & Order", caption: "Buat order, bayar nanti, kerjakan", icon: "add_task", href: "/pos", permission: "pos.create", category: "layanan_order" },
-  { label: "Antrean Order", caption: "Status pengerjaan dan inspeksi", icon: "assignment", href: "/pos/orders", permission: null, category: "layanan_order" },
-  { label: "Klaim Garansi", caption: "Cek masa garansi & proses klaim", icon: "verified_user", href: "/garansi", permission: "warranty.manage", category: "layanan_order" },
   { label: "Pesanan WhatsApp", caption: "Siapkan pesan nota pelanggan", icon: "chat", href: "/whatsapp", permission: "whatsapp.draft", category: "layanan_order" },
-  { label: "Klaim Stok", caption: "Ajukan & pantau stok obat", icon: "inventory_2", href: "/stok", permission: "stock.claim", category: "layanan_order" },
 ];
 
-export function profileMenuFor(role: unknown): ProfileMenuItem[] {
+export function profileMenuFor(
+  role: unknown,
+  overridePermissions?: readonly Permission[] | null,
+): ProfileMenuItem[] {
   return PROFILE_MENU.filter(
-    (item) => item.permission === null || can(role, item.permission),
+    (item) => item.permission === null || can(role, item.permission, overridePermissions),
   );
 }
 

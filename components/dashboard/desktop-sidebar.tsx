@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { bottomNavFor, can, profileMenuFor, roleLabel } from "@/lib/rbac";
+import { bottomNavFor, can, profileMenuFor, roleLabel, type Permission } from "@/lib/rbac";
 import { initials } from "@/lib/format";
 import { Icon } from "@/components/ui/icon";
 
@@ -12,6 +12,7 @@ const STORAGE_KEY = "rba-sidebar-collapsed";
 
 export interface DesktopSidebarProps {
   role: string;
+  permissions?: readonly Permission[];
   fullName: string;
   branchName: string;
   hasUnread: boolean;
@@ -20,6 +21,7 @@ export interface DesktopSidebarProps {
 
 export function DesktopSidebar({
   role,
+  permissions,
   fullName,
   branchName,
   hasUnread,
@@ -52,7 +54,7 @@ export function DesktopSidebar({
 
   // Build primary nav: Dashboard first, then bottomNavFor(role)
   // Tambah POS jika role punya pos.create tapi belum ada di bottomNav
-  const primaryRaw = bottomNavFor(role);
+  const primaryRaw = bottomNavFor(role, permissions);
   const seen = new Set<string>();
   const primaryNav: typeof primaryRaw = [];
   for (const item of primaryRaw) {
@@ -63,7 +65,7 @@ export function DesktopSidebar({
   }
 
   // Inject POS item jika role punya pos.create dan belum ada di primaryNav
-  if (can(role, "pos.create") && !seen.has("/pos")) {
+  if (can(role, "pos.create", permissions) && !seen.has("/pos")) {
     seen.add("/pos");
     // Tambahkan setelah item pertama (Dashboard/Beranda), sebelum item lainnya
     primaryNav.splice(1, 0, {
@@ -86,7 +88,7 @@ export function DesktopSidebar({
   }
 
   // Build secondary nav: profileMenuFor(role), deduplicated, up to 12 total combined
-  const secondaryRaw = profileMenuFor(role);
+  const secondaryRaw = profileMenuFor(role, permissions);
   const secondaryNav: typeof secondaryRaw = [];
   for (const item of secondaryRaw) {
     if (primaryNav.length + secondaryNav.length >= 12) break;

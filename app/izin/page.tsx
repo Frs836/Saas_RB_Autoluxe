@@ -14,7 +14,7 @@ export default async function IzinPage() {
   const session = await requirePermission("time_off.request");
 
   const supabase = await createClient();
-  const canDecide = can(session.role, "time_off.decide");
+  const canDecide = can(session.role, "time_off.decide", session.permissions);
 
   // RLS time_off_select_own_or_privileged sudah membatasi karyawan pada
   // pengajuannya sendiri, jadi penyaringan di sini hanya reinforcement.

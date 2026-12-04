@@ -185,7 +185,7 @@ export default async function RekapPage() {
       />
       <BranchScopeBadges
         branches={
-          can(role, "branch.switch")
+          can(role, "branch.switch", session.permissions)
             ? (daftarCabangRes.data ?? []).map((b) => ({
                 id: b.id as string,
                 name: (b.branch_name as string) ?? "Cabang",

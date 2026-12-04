@@ -2,6 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { adminClient } from "@/lib/supabase/admin";
+import { canSession, getSessionProfile } from "@/lib/rbac-guard";
 
 export type CreateStaffData = {
   fullName: string;
@@ -40,23 +41,15 @@ export async function createStaffProfile(data: CreateStaffData): Promise<CreateS
   if (data.dateOfBirth && new Date(data.dateOfBirth) > new Date())
     return { ok: false, message: "Tanggal lahir tidak boleh di masa depan." };
 
-  // 2. Ambil sesi pelaku (anon client pakai cookies)
-  const { data: { user: authUser } } = await supabase.auth.getUser();
-  if (!authUser) return { ok: false, message: "Sesi tidak valid." };
+  // 2. Ambil sesi pelaku
+  const session = await getSessionProfile();
+  if (!session) return { ok: false, message: "Sesi tidak valid." };
 
-  const { data: actorProfile } = await supabase
-    .from("profiles")
-    .select("id, role, branch_id")
-    .eq("auth_id", authUser.id)
-    .maybeSingle();
-
-  if (!actorProfile) return { ok: false, message: "Profil pelaku tidak ditemukan." };
-
-  if (!["owner", "maintainer"].includes(actorProfile.role))
-    return { ok: false, message: "Hanya owner dan maintainer yang boleh menambah staf." };
+  if (!canSession(session, "staff.manage"))
+    return { ok: false, message: "Peran Anda tidak berwenang menambah staf." };
 
   // 3. Tentukan cabang target
-  const targetBranchId = data.branchId || actorProfile.branch_id;
+  const targetBranchId = data.branchId || session.homeBranchId || session.branchId;
   if (!targetBranchId) return { ok: false, message: "Cabang tujuan tidak ditentukan." };
 
   // 4. Cek email sudah ada di auth
@@ -146,7 +139,7 @@ export async function createStaffProfile(data: CreateStaffData): Promise<CreateS
 
   // 6. Activity log - actor_id pakai profiles.id bukan auth.uid()
   await admin.from("activity_logs").insert({
-    actor_id:  actorProfile.id,
+    actor_id:  session.id,
     action:    "staff.create",
     entity:    "profile",
     entity_id: (profile as any).id ?? authUserId,
@@ -179,8 +172,8 @@ export async function bulkCreateStaffProfiles(
   const admin    = adminClient();
 
   // 1. Validasi sesi pelaku
-  const { data: { user: authUser } } = await supabase.auth.getUser();
-  if (!authUser) {
+  const session = await getSessionProfile();
+  if (!session) {
     return {
       imported: 0,
       skipped: staffList.length,
@@ -188,19 +181,14 @@ export async function bulkCreateStaffProfiles(
     };
   }
 
-  const { data: actorProfile } = await supabase
-    .from("profiles")
-    .select("id, role, branch_id")
-    .eq("auth_id", authUser.id)
-    .maybeSingle();
-
-  if (!actorProfile || !["owner", "maintainer"].includes(actorProfile.role)) {
+  if (!canSession(session, "staff.manage") && !canSession(session, "data.import")) {
     return {
       imported: 0,
       skipped: staffList.length,
-      errors: [{ error: "Hanya owner dan maintainer yang boleh mengimport data staf." }],
+      errors: [{ error: "Peran Anda tidak berwenang mengimport data staf." }],
     };
   }
+  const actorProfile = { id: session.id, branch_id: session.homeBranchId ?? session.branchId };
 
   // 2. Ambil daftar user auth saat ini untuk pengecekan duplikasi email cepat
   const { data: listData } = await admin.auth.admin.listUsers({ perPage: 1000 });

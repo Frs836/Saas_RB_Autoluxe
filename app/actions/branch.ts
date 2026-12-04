@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { ALL_BRANCHES, ACTIVE_BRANCH_COOKIE, isBranchUuid } from "@/lib/branch";
-import { can } from "@/lib/rbac";
+import { canSession, getSessionProfile } from "@/lib/rbac-guard";
 
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
 
@@ -43,19 +43,10 @@ async function writeActiveBranch(branchId: string): Promise<void> {
 export async function setActiveBranch(branchId: string, returnTo = "/dashboard") {
   const destination = safeReturnTo(returnTo);
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const session = await getSessionProfile();
+  if (!session) return { ok: false as const, reason: "Sesi berakhir. Silakan masuk kembali." };
 
-  if (!user) return { ok: false as const, reason: "Sesi berakhir. Silakan masuk kembali." };
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("auth_id", user.id)
-    .maybeSingle();
-
-  if (!profile || !can(profile.role, "branch.switch")) {
+  if (!canSession(session, "branch.switch")) {
     return { ok: false as const, reason: "Peran Anda tidak boleh berpindah cabang." };
   }
 
@@ -94,24 +85,15 @@ export async function setActiveBranch(branchId: string, returnTo = "/dashboard")
 export async function resetActiveBranch(returnTo = "/dashboard") {
   const destination = safeReturnTo(returnTo);
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const session = await getSessionProfile();
+  if (!session) redirect(destination);
 
-  if (!user) redirect(destination);
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role, branch_id")
-    .eq("auth_id", user.id)
-    .maybeSingle();
-
-  if (!profile || !can(profile.role, "branch.switch")) {
+  if (!canSession(session, "branch.switch")) {
     redirect(destination);
   }
 
-  const home = isBranchUuid(profile.branch_id as string | null)
-    ? (profile.branch_id as string)
+  const home = isBranchUuid(session.homeBranchId)
+    ? (session.homeBranchId as string)
     : ALL_BRANCHES;
 
   await writeActiveBranch(home);

@@ -126,7 +126,7 @@ export default async function StockPage() {
       confirmed_at: c.confirmed_at,
     }));
 
-  const canManage = can(session.role, "stock.approve");
+  const canManage = can(session.role, "stock.approve", session.permissions);
 
   const branchOptions = (allBranchesRes.data ?? []).map((b) => ({
     id: b.id as string,
@@ -142,7 +142,7 @@ export default async function StockPage() {
         backHref="/dashboard"
       />
       <BranchScopeBadges
-        branches={can(session.role, "branch.switch") ? branchOptions : []}
+        branches={can(session.role, "branch.switch", session.permissions) ? branchOptions : []}
         activeBranchId={branchId}
       />
       <div className="px-4 pt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">

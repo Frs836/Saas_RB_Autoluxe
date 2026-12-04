@@ -87,8 +87,8 @@ export default async function DashboardPage() {
 
   const supabase = await createClient();
 
-  const canSeeBranchCash = can(role, "cash.view_branch");
-  const canSeeOwnHold = can(role, "cash.view_own_hold");
+  const canSeeBranchCash = can(role, "cash.view_branch", profile.permissions);
+  const canSeeOwnHold = can(role, "cash.view_own_hold", profile.permissions);
 
   const [branchRes, shiftRes, attendanceRes, handoffRes, ordersRes, notifRes, holdRes] =
     await Promise.all([
@@ -232,7 +232,7 @@ export default async function DashboardPage() {
 // Jam dikirim dari server supaya render pertama sama persis dengan HTML hasil
 // render server. Setelah itu LiveClock yang memperbaruinya setiap detik.
 const jamSekarang = wibNow();
-  const quickActions = quickActionsFor(role);
+  const quickActions = quickActionsFor(role, profile.permissions);
 
   const heldTotal = Number(myHold?.held_total ?? 0);
   const heldCount = Number(myHold?.held_count ?? 0);
@@ -418,7 +418,7 @@ const jamSekarang = wibNow();
                 </span>
               </div>
             </div>
-            {can(role, "cash.shift_manage") && (
+            {can(role, "cash.shift_manage", profile.permissions) && (
               <Link
                 href="/shift"
                 className="shrink-0 min-h-[44px] px-4 rounded-[8px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary font-caption text-caption flex items-center gap-1.5 transition-colors duration-150"

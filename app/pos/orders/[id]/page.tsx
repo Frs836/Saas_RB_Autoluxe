@@ -94,7 +94,7 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
         : Promise.resolve({ data: null }),
       // Hanya pengelola yang bisa menugaskan tim, jadi daftar kandidat pun
       // tidak perlu diambil untuk karyawan biasa.
-      can(session.role, "order.manage_status") && order.branch_id
+      can(session.role, "order.manage_status", session.permissions) && order.branch_id
         ? supabase
             .from("profiles")
             .select("id, full_name")
@@ -104,7 +104,7 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
             .order("full_name", { ascending: true })
         : Promise.resolve({ data: [] }),
       // Karyawan yang masih memegang unit aktif tidak boleh dipilih lagi.
-      can(session.role, "order.manage_status") && order.branch_id
+      can(session.role, "order.manage_status", session.permissions) && order.branch_id
         ? supabase
             .from("order_team_members")
             .select("profile_id, order_id, orders!inner(status, branch_id)")
@@ -215,11 +215,11 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
             : null
         }
         origin={origin}
-        canUpload={can(session.role, "inspection.upload")}
-        canDecideQc={can(session.role, "qc.review")}
-        canDeleteAny={can(session.role, "inspection.delete_any")}
-        canManageTeam={can(session.role, "order.manage_status")}
-        canAddToActiveTeam={can(session.role, "order.manage_status")}
+        canUpload={can(session.role, "inspection.upload", session.permissions)}
+        canDecideQc={can(session.role, "qc.review", session.permissions)}
+        canDeleteAny={can(session.role, "inspection.delete_any", session.permissions)}
+        canManageTeam={can(session.role, "order.manage_status", session.permissions)}
+        canAddToActiveTeam={can(session.role, "order.manage_status", session.permissions)}
         teamCandidates={(candidateRes.data ?? []).map((row) => ({
           id: row.id as string,
           full_name: (row.full_name as string) ?? "Karyawan",

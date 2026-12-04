@@ -62,8 +62,8 @@ export default async function AbsensiPage() {
 
   const branch = branchRes.data;
   const role = session.role;
-  const canManageLocation = can(role, "attendance.manage_location");
-  const canAudit = can(role, "attendance.audit");
+  const canManageLocation = can(role, "attendance.manage_location", session.permissions);
+  const canAudit = can(role, "attendance.audit", session.permissions);
 
   const rawDescriptor = profile?.face_descriptor as number[] | null;
   const faceDescriptor =

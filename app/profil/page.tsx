@@ -62,8 +62,8 @@ export default async function ProfilPage() {
           openTime: (branch?.operating_open_time as string) ?? "07:30:00",
           closeTime: (branch?.operating_close_time as string) ?? "21:00:00",
         }}
-        menu={profileMenuFor(role)}
-        canManageLocation={can(role, "attendance.manage_location")}
+        menu={profileMenuFor(role, session.permissions)}
+        canManageLocation={can(role, "attendance.manage_location", session.permissions)}
         avatarUrl={profile?.avatar_path ? urlAvatar(profile.avatar_path) : null}
       />
       <BottomNav role={toRole(role)} />

@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 export const metadata = { title: "Arus Kas - RB AUTOLUXE" };
 
 export default async function CashFlowPage() {
-  const session = await requirePermission("reports.branch");
+  const session = await requirePermission("reports.cashflow");
   const supabase = await createClient();
   const branchId = scopedBranchId(session);
 

@@ -7,7 +7,7 @@ import { requirePermission, scopedBranchId } from "@/lib/rbac-guard";
 export const metadata = { title: "Log Aktivitas - RB AUTOLUXE" };
 
 export default async function AktivitasPage() {
-  const session = await requirePermission("reports.branch");
+  const session = await requirePermission("reports.audit");
   const supabase = await createClient();
   const branchId = scopedBranchId(session);
 

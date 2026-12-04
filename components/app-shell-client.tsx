@@ -2,11 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { DesktopSidebar } from "@/components/dashboard/desktop-sidebar";
+import { PermissionsProvider } from "@/components/rbac/permissions-context";
+import type { Permission } from "@/lib/rbac";
 
 const STORAGE_KEY = "rba-sidebar-collapsed";
 
 interface AppShellClientProps {
   role: string;
+  permissions?: Permission[];
   fullName: string;
   branchName: string;
   hasUnread: boolean;
@@ -16,6 +19,7 @@ interface AppShellClientProps {
 
 export function AppShellClient({
   role,
+  permissions,
   fullName,
   branchName,
   hasUnread,
@@ -40,11 +44,12 @@ export function AppShellClient({
   }, []);
 
   return (
-    <>
+    <PermissionsProvider permissions={permissions}>
       {/* Sidebar - hanya muncul di lg ke atas */}
       <div className="hidden lg:block">
         <DesktopSidebar
           role={role}
+          permissions={permissions}
           fullName={fullName}
           branchName={branchName}
           hasUnread={hasUnread}
@@ -58,6 +63,6 @@ export function AppShellClient({
       }`}>
         {children}
       </div>
-    </>
+    </PermissionsProvider>
   );
 }

@@ -12,7 +12,7 @@ export default async function ImportPage({
   searchParams?: Promise<{ type?: string }>;
 }) {
   const params = searchParams ? await searchParams : undefined;
-  const session = await requirePermission("staff.manage");
+  const session = await requirePermission("data.import");
   const supabase = await createClient();
   const branchId = scopedBranchId(session);
 

@@ -340,7 +340,7 @@ const lowStock = stockRows
         backHref="/dashboard"
       />
       <BranchScopeBadges
-        branches={can(session.role, "branch.switch") ? branchOptions : []}
+        branches={can(session.role, "branch.switch", session.permissions) ? branchOptions : []}
         activeBranchId={branchId}
       />
       <div className="px-4 pt-4 flex flex-col sm:flex-row gap-3">
@@ -370,7 +370,7 @@ const lowStock = stockRows
           </div>
           <Icon name="chevron_right" className="text-text-muted text-[20px] shrink-0 ml-auto" />
         </Link>
-        {can(session.role, "reports.audit") ? (
+        {can(session.role, "reports.audit", session.permissions) ? (
           <Link
             href="/laporan/aktivitas"
             className="flex-1 bg-surface rounded-[10px] p-3.5 clay-card hover:border-border-strong flex items-center gap-2.5 transition-colors duration-150"

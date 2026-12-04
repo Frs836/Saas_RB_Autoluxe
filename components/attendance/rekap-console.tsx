@@ -32,6 +32,7 @@ type Staff = {
   role: string;
   roleLabel: string;
   branchId: string | null;
+  avatarUrl: string | null;
 };
 
 /**
@@ -994,17 +995,25 @@ export function RekapConsole({
                 ) : null}
                 <div className="p-4 flex items-start gap-3">
                   <div className="relative shrink-0">
-                    <div
-                      className={`w-12 h-12 rounded-[8px] flex items-center justify-center font-body-bold text-body-bold ${
-                        !log
-                          ? "bg-surface-container text-text-secondary"
-                          : isLate
-                            ? "bg-warning-surface text-warning-text"
-                            : "bg-success-surface text-success-text"
-                      }`}
-                    >
-                      {initials(person.fullName)}
-                    </div>
+                    {person.avatarUrl ? (
+                      <img
+                        src={person.avatarUrl}
+                        alt={person.fullName}
+                        className="w-12 h-12 rounded-[8px] object-cover border border-border-subtle"
+                      />
+                    ) : (
+                      <div
+                        className={`w-12 h-12 rounded-[8px] flex items-center justify-center font-body-bold text-body-bold ${
+                          !log
+                            ? "bg-surface-container text-text-secondary"
+                            : isLate
+                              ? "bg-warning-surface text-warning-text"
+                              : "bg-success-surface text-success-text"
+                        }`}
+                      >
+                        {initials(person.fullName)}
+                      </div>
+                    )}
                     <span
                       className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white ${
                         !log
@@ -1448,15 +1457,23 @@ function VerificationModal({
     <Modal open={true} onClose={onClose} title={`Verifikasi ${modal.staff.fullName}`}>
       <div className="w-full flex flex-col">
         <div className="px-4 pt-4 flex items-center gap-3">
-          <div
-            className={`w-10 h-10 rounded-2xl flex items-center justify-center font-body-bold text-body-bold shrink-0 ${
-              log.status === "hadir" && !log.lateMinutes
-                ? "bg-success-surface text-success-text"
-                : "bg-warning-surface text-warning-text"
-            }`}
-          >
-            {initials(modal.staff.fullName)}
-          </div>
+          {modal.staff.avatarUrl ? (
+            <img
+              src={modal.staff.avatarUrl}
+              alt={modal.staff.fullName}
+              className="w-10 h-10 rounded-2xl object-cover border border-border-subtle shrink-0"
+            />
+          ) : (
+            <div
+              className={`w-10 h-10 rounded-2xl flex items-center justify-center font-body-bold text-body-bold shrink-0 ${
+                log.status === "hadir" && !log.lateMinutes
+                  ? "bg-success-surface text-success-text"
+                  : "bg-warning-surface text-warning-text"
+              }`}
+            >
+              {initials(modal.staff.fullName)}
+            </div>
+          )}
           <div className="flex-1 min-w-0">
             <span className="font-body-bold text-body-bold text-text-primary block">
               Verifikasi {modal.staff.fullName}

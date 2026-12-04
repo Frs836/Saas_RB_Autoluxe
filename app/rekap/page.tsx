@@ -8,6 +8,7 @@ import { scopeBranchQuery } from "@/lib/branch";
 import { can } from "@/lib/rbac";
 import { BranchScopeBadges } from "@/components/branch/branch-scope-badges";
 import { Icon } from "@/components/ui/icon";
+import { urlAvatar } from "@/lib/avatar";
 
 
 export default async function RekapPage() {
@@ -73,7 +74,7 @@ export default async function RekapPage() {
     scopeBranchQuery(
       supabase
         .from("profiles")
-        .select("id, full_name, role, default_off_day, branch_id"),
+        .select("id, full_name, role, default_off_day, branch_id, avatar_path"),
       branchId,
       "profiles",
     )
@@ -135,6 +136,7 @@ export default async function RekapPage() {
     role: row.role as string,
     roleLabel: ATTENDANCE_ROLE_LABELS[(row.role as string) ?? ""] ?? (row.role as string),
     branchId: (row.branch_id as string | null) ?? null,
+    avatarUrl: urlAvatar((row.avatar_path as string | null) ?? null),
   }));
 
   const todayLogs = (todayLogsRes.data ?? []).map((row) => ({

@@ -42,6 +42,8 @@ export type ChatMessage = {
   isUrgent: boolean;
   pinnedUntil: string | null;
   mentionedProfileIds: string[];
+  replyToId?: string | null;
+  mentionAll?: boolean;
   createdAt: string;
 };
 
@@ -118,6 +120,7 @@ export function BranchChatView({
   const [text, setText] = useState("");
   const [isUrgent, setIsUrgent] = useState(false);
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
+  const [replyTarget, setReplyTarget] = useState<ChatMessage | null>(null);
   const [showEmoji, setShowEmoji] = useState(false);
   const [sending, setSending] = useState(false);
 
@@ -148,6 +151,11 @@ export function BranchChatView({
   const memberById = useMemo(
     () => new Map(members.map((m) => [m.id, m])),
     [members],
+  );
+
+  const messageById = useMemo(
+    () => new Map(messages.map((m) => [m.id, m])),
+    [messages],
   );
 
   // Sync props saat pindah cabang
@@ -188,6 +196,8 @@ export function BranchChatView({
             isUrgent: Boolean(row.is_urgent),
             pinnedUntil: row.pinned_until ?? null,
             mentionedProfileIds: row.mentioned_profile_ids ?? [],
+            replyToId: row.reply_to_id ?? null,
+            mentionAll: Boolean(row.mention_all),
             createdAt: row.created_at,
           };
           setMessages((prev) =>
@@ -267,6 +277,9 @@ export function BranchChatView({
       .slice(0, 6);
   }, [mentionQuery, members, currentUserId]);
 
+  const showMentionAllOption =
+    mentionQuery !== null && "all".startsWith(mentionQuery);
+
   function insertMention(member: ChatMember) {
     const nextText = text.replace(
       /(?:^|\s)@([^\s@]*)$/,
@@ -276,6 +289,15 @@ export function BranchChatView({
     setMentionedIds((prev) =>
       prev.includes(member.id) ? prev : [...prev, member.id],
     );
+    inputRef.current?.focus();
+  }
+
+  function insertMentionAll() {
+    const nextText = text.replace(
+      /(?:^|\s)@([^\s@]*)$/,
+      (full) => `${full.startsWith(" ") ? " " : ""}@all `,
+    );
+    setText(nextText);
     inputRef.current?.focus();
   }
 
@@ -351,6 +373,8 @@ export function BranchChatView({
       mediaType: "text",
       isUrgent,
       mentionedProfileIds: validMentions,
+      replyToId: replyTarget?.id ?? null,
+      mentionAll: /\B@all\b/i.test(text),
     });
     setSending(false);
     if (!res.ok) {
@@ -360,6 +384,7 @@ export function BranchChatView({
     setText("");
     setIsUrgent(false);
     setMentionedIds([]);
+    setReplyTarget(null);
     setShowEmoji(false);
   }
 
@@ -380,11 +405,14 @@ export function BranchChatView({
         mediaPath: path,
         isUrgent,
         mentionedProfileIds: mentionedIds,
+        replyToId: replyTarget?.id ?? null,
+        mentionAll: /\B@all\b/i.test(text),
       });
       if (!res.ok) throw new Error(res.message);
       setText("");
       setIsUrgent(false);
       setMentionedIds([]);
+      setReplyTarget(null);
     } catch (err) {
       toast.gagal(
         "Gagal kirim foto",
@@ -480,9 +508,11 @@ export function BranchChatView({
         audioDurationSec: duration,
         isUrgent,
         mentionedProfileIds: [],
+        replyToId: replyTarget?.id ?? null,
       });
       if (!res.ok) throw new Error(res.message);
       setIsUrgent(false);
+      setReplyTarget(null);
     } catch (err) {
       toast.gagal(
         "Gagal kirim Voice Note",
@@ -693,6 +723,35 @@ export function BranchChatView({
                     )}
                   </div>
 
+                  {/* Quoted Reply Box */}
+                  {msg.replyToId && (() => {
+                    const replied = messageById.get(msg.replyToId);
+                    const repliedSender = replied ? memberById.get(replied.senderId) : null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          document
+                            .getElementById(`chat-msg-${msg.replyToId}`)
+                            ?.scrollIntoView({ behavior: "smooth", block: "center" })
+                        }
+                        className="w-full text-left mb-1.5 px-2.5 py-1.5 rounded-[8px] bg-black/5 border-l-4 border-primary hover:bg-black/10 transition-colors"
+                      >
+                        <span className="font-body-bold text-[11px] text-primary block truncate">
+                          {repliedSender?.fullName ?? "Pesan"}
+                        </span>
+                        <span className="text-[11px] text-text-secondary line-clamp-1 block">
+                          {replied
+                            ? replied.body ||
+                              (replied.mediaType === "image"
+                                ? "📷 Foto"
+                                : "🎤 Voice Note")
+                            : "Pesan tidak lagi tersedia"}
+                        </span>
+                      </button>
+                    );
+                  })()}
+
                   {/* Media Content */}
                   {msg.mediaType === "image" && (
                     msg.mediaExpired ? (
@@ -744,11 +803,22 @@ export function BranchChatView({
                     </p>
                   )}
 
-                  {/* Footer Time + Checkmarks + Info Pesan */}
+                  {/* Footer Time + Reply + Delete + Checkmarks */}
                   <div className="flex items-center justify-end gap-1.5 mt-1">
                     <span className="text-[10px] text-text-muted tabular-nums">
                       {formatTimeWib(msg.createdAt)}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReplyTarget(msg);
+                        inputRef.current?.focus();
+                      }}
+                      title="Balas pesan ini"
+                      className="inline-flex items-center text-slate-400 hover:text-primary transition-colors"
+                    >
+                      <Icon name="reply" className="text-[15px]" />
+                    </button>
                     {(isOwn || isMaintainer) && (
                       <button
                         type="button"
@@ -788,8 +858,22 @@ export function BranchChatView({
       </div>
 
       {/* Mention Autocomplete Dropdown */}
-      {mentionCandidates.length > 0 && (
+      {(showMentionAllOption || mentionCandidates.length > 0) && (
         <div className="bg-surface border-t border-border px-3 py-2 flex gap-1.5 overflow-x-auto no-scrollbar">
+          {showMentionAllOption && (
+            <button
+              type="button"
+              onClick={insertMentionAll}
+              className="shrink-0 px-2.5 py-1.5 rounded-[8px] bg-rose-50 border border-rose-200 text-left flex items-center gap-1.5"
+            >
+              <span className="font-body-bold text-[12px] text-rose-700">
+                @all
+              </span>
+              <span className="text-[10px] text-rose-600">
+                Semua Anggota Grup
+              </span>
+            </button>
+          )}
           {mentionCandidates.map((m) => (
             <button
               key={m.id}
@@ -823,6 +907,34 @@ export function BranchChatView({
           ))}
         </div>
       )}
+
+      {/* Reply Preview Banner */}
+      {replyTarget && (() => {
+        const rs = memberById.get(replyTarget.senderId);
+        return (
+          <div className="bg-surface border-t border-border px-3 py-2 flex items-center justify-between gap-2">
+            <div className="border-l-4 border-primary pl-2.5 min-w-0 flex-1">
+              <p className="font-body-bold text-[11px] text-primary truncate">
+                Membalas {rs?.fullName ?? "Staf"}
+              </p>
+              <p className="text-[12px] text-text-secondary truncate">
+                {replyTarget.body ||
+                  (replyTarget.mediaType === "image"
+                    ? "📷 Foto"
+                    : "🎤 Voice Note")}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReplyTarget(null)}
+              className="w-7 h-7 rounded-full hover:bg-surface-variant flex items-center justify-center text-text-muted shrink-0"
+              aria-label="Batal balas"
+            >
+              <Icon name="close" className="text-[16px]" />
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Composer Bar */}
       <div className="bg-surface border-t border-border px-2.5 py-2 pb-safe flex flex-col gap-1.5">

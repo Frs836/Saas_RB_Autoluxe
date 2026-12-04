@@ -21,16 +21,24 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Minta izin POST_NOTIFICATIONS otomatis pada Android 13+ (API 33+)
+        // Minta izin POST_NOTIFICATIONS (Android 13+) & RECORD_AUDIO (Voice Note)
+        java.util.List<String> neededPermissions = new java.util.ArrayList<>();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                     != PackageManager.PERMISSION_GRANTED) {
-                ActivityCompat.requestPermissions(
-                    this,
-                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
-                    101
-                );
+                neededPermissions.add(Manifest.permission.POST_NOTIFICATIONS);
             }
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            neededPermissions.add(Manifest.permission.RECORD_AUDIO);
+        }
+        if (!neededPermissions.isEmpty()) {
+            ActivityCompat.requestPermissions(
+                this,
+                neededPermissions.toArray(new String[0]),
+                101
+            );
         }
 
         // Bridge native PrintManager agar Cetak / Simpan PDF berfungsi di dalam APK WebView

@@ -69,7 +69,7 @@ export default async function BranchChatPage({
       (supabase as any)
         .from("branch_chat_messages")
         .select(
-          "id, branch_id, sender_id, body, media_type, media_path, media_expired, audio_duration_sec, is_urgent, pinned_until, mentioned_profile_ids, created_at",
+          "id, branch_id, sender_id, body, media_type, media_path, media_expired, audio_duration_sec, is_urgent, pinned_until, mentioned_profile_ids, reply_to_id, mention_all, created_at",
         )
         .eq("branch_id", activeBranchId)
         .order("created_at", { ascending: false })
@@ -112,6 +112,8 @@ export default async function BranchChatPage({
     isUrgent: Boolean(row.is_urgent),
     pinnedUntil: (row.pinned_until as string | null) ?? null,
     mentionedProfileIds: (row.mentioned_profile_ids as string[]) ?? [],
+    replyToId: (row.reply_to_id as string | null) ?? null,
+    mentionAll: Boolean(row.mention_all),
     createdAt: row.created_at as string,
   }));
 

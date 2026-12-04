@@ -14,6 +14,8 @@ type SendChatInput = {
   audioDurationSec?: number | null;
   isUrgent: boolean;
   mentionedProfileIds: string[];
+  replyToId?: string | null;
+  mentionAll?: boolean;
 };
 
 type ActionResult<T = unknown> =
@@ -44,6 +46,9 @@ export async function sendBranchChatMessageAction(
     ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
     : null;
 
+  const hasMentionAll =
+    Boolean(input.mentionAll) || /\B@all\b/i.test(cleanBody);
+
   const { data: inserted, error } = await (supabase as any)
     .from("branch_chat_messages")
     .insert({
@@ -56,6 +61,8 @@ export async function sendBranchChatMessageAction(
       is_urgent: input.isUrgent,
       pinned_until: pinnedUntil,
       mentioned_profile_ids: Array.from(new Set(input.mentionedProfileIds ?? [])),
+      reply_to_id: input.replyToId ?? null,
+      mention_all: hasMentionAll,
     })
     .select("id")
     .single();
@@ -117,8 +124,8 @@ export async function sendBranchChatMessageAction(
       const isMuted = mutedSet.has(pid);
       const isMentioned = mentionedSet.has(pid);
 
-      if (input.isUrgent || isMentioned) {
-        // 3 kondisi wajib notif walau mute aktif: mention, urgent, urgent+mention
+      if (input.isUrgent || hasMentionAll || isMentioned) {
+        // Wajib notif walau mute aktif: @mention, @all, urgent, urgent+mention
         urgentOrMentionTargets.push(pid);
       } else if (!isMuted) {
         regularTargets.push(pid);
@@ -126,7 +133,11 @@ export async function sendBranchChatMessageAction(
     }
 
     if (urgentOrMentionTargets.length > 0) {
-      const prefix = input.isUrgent ? "🚨 [URGENT] " : "📣 ";
+      const prefix = input.isUrgent
+        ? "🚨 [URGENT] "
+        : hasMentionAll
+          ? "📣 [@all] "
+          : "📣 ";
       await sendPushToProfiles({
         profileIds: urgentOrMentionTargets,
         title: `${prefix}Grup ${branchLabel} • ${session.fullName}`,

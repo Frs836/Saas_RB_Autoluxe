@@ -87,10 +87,37 @@ export default async function DashboardPage() {
 
   const supabase = await createClient();
 
+  const chatBranchId =
+    branchId ?? profile.homeBranchId ?? profile.branches[0]?.id ?? null;
+
   if (profile.homeBranchId) {
     void (supabase as any).rpc("mark_branch_chat_delivered", {
       p_branch_id: profile.homeBranchId,
     });
+  }
+
+  let unreadChatCount = 0;
+  if (chatBranchId) {
+    const { data: recentChatMsgs } = await (supabase as any)
+      .from("branch_chat_messages")
+      .select("id")
+      .eq("branch_id", chatBranchId)
+      .neq("sender_id", profile.id)
+      .order("created_at", { ascending: false })
+      .limit(100);
+
+    const recentIds = (recentChatMsgs ?? []).map((m: { id: string }) => m.id);
+    if (recentIds.length > 0) {
+      const { data: readRows } = await (supabase as any)
+        .from("branch_chat_receipts")
+        .select("message_id")
+        .eq("profile_id", profile.id)
+        .in("message_id", recentIds)
+        .not("read_at", "is", null);
+
+      const readSet = new Set((readRows ?? []).map((r: { message_id: string }) => r.message_id));
+      unreadChatCount = recentIds.filter((id: string) => !readSet.has(id)).length;
+    }
   }
 
   const canSeeBranchCash = can(role, "cash.view_branch", profile.permissions);
@@ -260,6 +287,8 @@ const jamSekarang = wibNow();
         branches={profile.branches}
         activeBranchId={profile.branchId}
         branchScope={profile.branchScope}
+        unreadChatCount={unreadChatCount}
+        chatBranchId={chatBranchId}
       />
 
       <div className="px-gutter lg:px-6 pt-space-md lg:pt-6 grid grid-cols-2 lg:grid-cols-4 gap-space-md">

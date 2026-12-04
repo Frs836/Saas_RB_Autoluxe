@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { initials } from "@/lib/format";
 import { NotificationBell } from "@/components/dashboard/notification-bell";
+import { ChatHeaderButton } from "@/components/dashboard/chat-header-button";
 import { BranchSwitcher } from "@/components/branch/branch-switcher";
 import type { BranchOption, BranchScope } from "@/lib/branch";
 import { Icon } from "@/components/ui/icon";
@@ -15,6 +16,8 @@ export function DashboardHeader({
   branches = [],
   activeBranchId = null,
   branchScope = "branch",
+  unreadChatCount = 0,
+  chatBranchId = null,
 }: {
   branchName: string;
   fullName: string;
@@ -24,12 +27,14 @@ export function DashboardHeader({
   branches?: BranchOption[];
   activeBranchId?: string | null;
   branchScope?: BranchScope;
+  unreadChatCount?: number;
+  chatBranchId?: string | null;
 }) {
   return (
-    <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-border-subtle/80 shadow-[0_2px_10px_rgba(15,23,42,0.04)] px-gutter lg:px-6 pt-safe lg:pt-3 pb-3">
+    <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-border-subtle/80 shadow-[0_2px_10px_rgba(15,23,42,0.04)] px-gutter md:px-6 pt-safe md:pt-3 pb-3">
       <div className="flex items-center justify-between gap-space-sm">
-        {/* Branding: mobile only (desktop has sidebar branding) */}
-        <div className="flex items-center gap-space-sm min-w-0 lg:hidden">
+        {/* Branding: mobile only (desktop/tablet landscape has sidebar branding) */}
+        <div className="flex items-center gap-space-sm min-w-0 md:hidden">
           <Image
             src="/rb-logo-new.png"
             alt="RB AUTOLUXE"
@@ -60,9 +65,9 @@ export function DashboardHeader({
           </div>
         </div>
 
-        {/* Branch switcher: desktop only (branding lives in sidebar) */}
+        {/* Branch switcher: desktop & tablet landscape */}
         {canSwitchBranch && (
-          <div className="hidden lg:flex items-center gap-space-sm min-w-0">
+          <div className="hidden md:flex items-center gap-space-sm min-w-0">
             <BranchSwitcher
               branches={branches}
               activeBranchId={activeBranchId}
@@ -72,7 +77,12 @@ export function DashboardHeader({
           </div>
         )}
 
-        <div className="flex items-center gap-space-sm shrink-0">
+        <div className="flex items-center gap-space-sm shrink-0 ml-auto">
+          <ChatHeaderButton
+            initialUnreadCount={unreadChatCount}
+            branchId={chatBranchId}
+            profileId={profileId}
+          />
           <NotificationBell />
           <Link
             href="/profil"

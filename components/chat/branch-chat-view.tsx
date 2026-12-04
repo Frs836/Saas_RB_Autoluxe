@@ -773,7 +773,7 @@ export function BranchChatView({
             {isUrgent ? "URGENT AKTIF (Pin 7 Hari)" : "Tandai Urgent"}
           </button>
           <span className="text-[10px] text-text-muted">
-            Ketik @nama untuk mention
+            @nama = mention • 🎤 = Voice Note
           </span>
         </div>
 

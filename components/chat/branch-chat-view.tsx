@@ -7,6 +7,8 @@ import { createClient } from "@/lib/supabase/client";
 import { formatTimeWib, initials } from "@/lib/format";
 import { roleLabel } from "@/lib/rbac";
 import {
+  clearAllBranchChatAction,
+  deleteBranchChatMessageAction,
   sendBranchChatMessageAction,
   toggleBranchChatMuteAction,
 } from "@/app/actions/chat";
@@ -87,6 +89,7 @@ export function BranchChatView({
   branches,
   canSwitchBranch,
   currentUserId,
+  currentUserRole,
   members,
   initialMessages,
   initialReceipts,
@@ -97,6 +100,7 @@ export function BranchChatView({
   branches: { id: string; name: string }[];
   canSwitchBranch: boolean;
   currentUserId: string;
+  currentUserRole: string;
   members: ChatMember[];
   initialMessages: ChatMessage[];
   initialReceipts: ChatReceipt[];
@@ -125,6 +129,11 @@ export function BranchChatView({
     subtitle?: string;
   } | null>(null);
   const [infoMessageId, setInfoMessageId] = useState<string | null>(null);
+  const [deleteTargetMsg, setDeleteTargetMsg] = useState<ChatMessage | null>(null);
+  const [clearAllOpen, setClearAllOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+  const isMaintainer = currentUserRole === "maintainer";
 
   // Voice Note state
   const [recording, setRecording] = useState(false);
@@ -188,6 +197,20 @@ export function BranchChatView({
             void (supabase as any).rpc("mark_branch_chat_read", {
               p_branch_id: branchId,
             });
+          }
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "DELETE",
+          schema: "public",
+          table: "branch_chat_messages",
+        },
+        (payload) => {
+          const oldRow = payload.old as { id?: string; branch_id?: string };
+          if (oldRow?.id) {
+            setMessages((prev) => prev.filter((m) => m.id !== oldRow.id));
           }
         },
       )
@@ -266,6 +289,36 @@ export function BranchChatView({
         new Date(m.pinnedUntil).getTime() > nowMs,
     );
   }, [messages]);
+
+  async function handleConfirmDeleteMessage() {
+    if (!deleteTargetMsg || deleteBusy) return;
+    setDeleteBusy(true);
+    const res = await deleteBranchChatMessageAction(deleteTargetMsg.id);
+    setDeleteBusy(false);
+    if (!res.ok) {
+      toast.gagal("Gagal menghapus pesan", res.message ?? "Coba lagi.");
+      return;
+    }
+    setMessages((prev) => prev.filter((m) => m.id !== deleteTargetMsg.id));
+    setDeleteTargetMsg(null);
+    toast.sukses("Pesan dihapus");
+  }
+
+  async function handleConfirmClearAll() {
+    if (!isMaintainer || deleteBusy) return;
+    setDeleteBusy(true);
+    const res = await clearAllBranchChatAction(branchId);
+    setDeleteBusy(false);
+    if (!res.ok) {
+      toast.gagal("Gagal membersihkan chat", res.message ?? "Coba lagi.");
+      return;
+    }
+    setMessages([]);
+    setReceipts([]);
+    setClearAllOpen(false);
+    setGroupInfoOpen(false);
+    toast.sukses("Seluruh chat & media grup berhasil dihapus");
+  }
 
   async function handleToggleMute() {
     setMuteBusy(true);
@@ -696,6 +749,20 @@ export function BranchChatView({
                     <span className="text-[10px] text-text-muted tabular-nums">
                       {formatTimeWib(msg.createdAt)}
                     </span>
+                    {(isOwn || isMaintainer) && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTargetMsg(msg)}
+                        title={
+                          isOwn
+                            ? "Hapus pesan saya"
+                            : "Hapus pesan ini (Maintainer)"
+                        }
+                        className="inline-flex items-center text-slate-400 hover:text-rose-600 transition-colors"
+                      >
+                        <Icon name="delete" className="text-[14px]" />
+                      </button>
+                    )}
                     {isOwn && (
                       <button
                         type="button"
@@ -946,6 +1013,85 @@ export function BranchChatView({
                   </div>
                 </div>
               ))}
+            </div>
+
+            {isMaintainer && (
+              <div className="pt-2 border-t border-border-subtle">
+                <button
+                  type="button"
+                  onClick={() => setClearAllOpen(true)}
+                  className="w-full h-10 px-4 rounded-[8px] bg-danger-surface border border-red-200 hover:bg-red-100 text-danger-text font-body-bold text-[13px] flex items-center justify-center gap-1.5"
+                >
+                  <Icon name="delete_forever" className="text-[18px]" />
+                  Hapus Semua Isi Chat (Teks, Foto &amp; VN)
+                </button>
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {/* Modal Konfirmasi Hapus 1 Pesan */}
+      {deleteTargetMsg && (
+        <Modal
+          open={Boolean(deleteTargetMsg)}
+          onClose={() => !deleteBusy && setDeleteTargetMsg(null)}
+          title="Hapus Pesan?"
+        >
+          <div className="flex flex-col gap-3">
+            <p className="text-[13px] text-text-secondary">
+              Pesan ini (termasuk gambar atau voice note jika ada) akan dihapus permanen untuk semua anggota grup.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setDeleteTargetMsg(null)}
+                className="h-10 px-4 rounded-[8px] border border-border text-text-secondary font-body-bold text-[13px]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => void handleConfirmDeleteMessage()}
+                className="h-10 px-4 rounded-[8px] bg-rose-600 hover:bg-rose-700 text-white font-body-bold text-[13px] disabled:opacity-50"
+              >
+                {deleteBusy ? "Menghapus..." : "Hapus Pesan"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Modal Konfirmasi Hapus Seluruh Chat (Only Maintainer) */}
+      {clearAllOpen && isMaintainer && (
+        <Modal
+          open={clearAllOpen}
+          onClose={() => !deleteBusy && setClearAllOpen(false)}
+          title="Hapus Seluruh Chat Grup?"
+        >
+          <div className="flex flex-col gap-3">
+            <p className="text-[13px] text-text-secondary">
+              Seluruh pesan teks, foto, dan voice note di grup <b>{branchName}</b> akan dihapus permanen dan tidak dapat dikembalikan.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setClearAllOpen(false)}
+                className="h-10 px-4 rounded-[8px] border border-border text-text-secondary font-body-bold text-[13px]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => void handleConfirmClearAll()}
+                className="h-10 px-4 rounded-[8px] bg-rose-600 hover:bg-rose-700 text-white font-body-bold text-[13px] disabled:opacity-50"
+              >
+                {deleteBusy ? "Membersihkan..." : "Ya, Hapus Semua"}
+              </button>
             </div>
           </div>
         </Modal>

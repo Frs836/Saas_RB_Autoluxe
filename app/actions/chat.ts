@@ -175,3 +175,66 @@ export async function toggleBranchChatMuteAction(
   revalidatePath("/chat");
   return { ok: true };
 }
+
+export async function deleteBranchChatMessageAction(
+  messageId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const session = await getSessionProfile();
+  if (!session) return { ok: false, message: "Sesi tidak valid." };
+
+  const supabase = await createClient();
+  const { data: mediaPath, error } = await (supabase as any).rpc(
+    "delete_branch_chat_message",
+    { p_message_id: messageId },
+  );
+
+  if (error) return { ok: false, message: error.message };
+
+  if (typeof mediaPath === "string" && mediaPath.trim().length > 0) {
+    try {
+      const db = adminClient();
+      await db.storage.from("chat-media").remove([mediaPath]);
+    } catch (storageErr) {
+      console.error("[chat delete] gagal hapus file media:", storageErr);
+    }
+  }
+
+  revalidatePath("/chat");
+  return { ok: true };
+}
+
+export async function clearAllBranchChatAction(
+  branchId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const session = await getSessionProfile();
+  if (!session) return { ok: false, message: "Sesi tidak valid." };
+  if (session.role !== "maintainer") {
+    return { ok: false, message: "Hanya Maintainer yang berwenang menghapus seluruh isi chat." };
+  }
+
+  const supabase = await createClient();
+  const { data: mediaPaths, error } = await (supabase as any).rpc(
+    "clear_branch_chat_messages",
+    { p_branch_id: branchId },
+  );
+
+  if (error) return { ok: false, message: error.message };
+
+  const paths = Array.isArray(mediaPaths)
+    ? (mediaPaths.filter((p): p is string => typeof p === "string" && p.length > 0))
+    : [];
+
+  if (paths.length > 0) {
+    try {
+      const db = adminClient();
+      for (let i = 0; i < paths.length; i += 100) {
+        await db.storage.from("chat-media").remove(paths.slice(i, i + 100));
+      }
+    } catch (storageErr) {
+      console.error("[chat clear all] gagal hapus file media:", storageErr);
+    }
+  }
+
+  revalidatePath("/chat");
+  return { ok: true };
+}

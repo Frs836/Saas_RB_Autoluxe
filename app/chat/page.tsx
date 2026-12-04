@@ -133,6 +133,7 @@ export default async function BranchChatPage({
         }))}
         canSwitchBranch={session.canSwitchBranch}
         currentUserId={session.id}
+        currentUserRole={session.role}
         members={members}
         initialMessages={initialMessages}
         initialReceipts={initialReceipts}

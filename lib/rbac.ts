@@ -598,6 +598,7 @@ export const PROFILE_MENU: readonly ProfileMenuItem[] = [
   // Statistik Saya: HANYA untuk karyawan yang kerja di lapangan
   { label: "Statistik Saya", caption: "Unit yang saya kerjakan & data komisi saya", icon: "bar_chart", href: "/komisi/saya", permission: "reports.self", category: "kehadiran" },
   // Operasional
+  { label: "Grup Chat Cabang", caption: "Komunikasi realtime seluruh staf cabang", icon: "forum", href: "/chat", permission: null, category: "operasional" },
   { label: "POS & Order", caption: "Buat order, bayar nanti, kerjakan", icon: "add_task", href: "/pos", permission: "pos.create", category: "operasional" },
   { label: "Antrean Order", caption: "Status pengerjaan dan inspeksi", icon: "assignment", href: "/pos/orders", permission: null, category: "operasional" },
   { label: "Klaim Stok", caption: "Ajukan & pantau stok obat", icon: "inventory_2", href: "/stok", permission: "stock.claim", category: "operasional" },

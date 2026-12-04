@@ -1,0 +1,1056 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import { formatTimeWib, initials } from "@/lib/format";
+import { roleLabel } from "@/lib/rbac";
+import {
+  sendBranchChatMessageAction,
+  toggleBranchChatMuteAction,
+} from "@/app/actions/chat";
+import { useToast } from "@/components/toast";
+import { Icon } from "@/components/ui/icon";
+import { Modal } from "@/components/ui/modal";
+
+export type ChatMember = {
+  id: string;
+  fullName: string;
+  role: string;
+  avatarUrl: string | null;
+};
+
+export type ChatReceipt = {
+  messageId: string;
+  profileId: string;
+  deliveredAt: string;
+  readAt: string | null;
+};
+
+export type ChatMessage = {
+  id: string;
+  branchId: string;
+  senderId: string;
+  body: string | null;
+  mediaType: "text" | "image" | "audio";
+  mediaPath: string | null;
+  mediaExpired: boolean;
+  audioDurationSec: number | null;
+  isUrgent: boolean;
+  pinnedUntil: string | null;
+  mentionedProfileIds: string[];
+  createdAt: string;
+};
+
+const QUICK_EMOJIS = [
+  "👍", "👌", "✅", "🚗", "🧽", "✨", "🔥", "🚨",
+  "🙏", "😊", "😂", "😅", "🤝", "💪", "⚡", "🛠️",
+  "📸", "📍", "⏰", "💰", "🧾", "❗", "❓", "🎉",
+];
+
+function mediaPublicUrl(path: string | null): string | null {
+  if (!path) return null;
+  if (path.startsWith("http")) return path;
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!base) return null;
+  return `${base}/storage/v1/object/public/chat-media/${path
+    .split("/")
+    .map((s) => encodeURIComponent(s))
+    .join("/")}`;
+}
+
+async function compressChatImage(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const maxDim = 1280;
+  const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * scale));
+  const h = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return file;
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  return await new Promise<Blob>((resolve) => {
+    canvas.toBlob(
+      (b) => resolve(b ?? file),
+      "image/webp",
+      0.78,
+    );
+  });
+}
+
+export function BranchChatView({
+  branchId,
+  branchName,
+  branches,
+  canSwitchBranch,
+  currentUserId,
+  members,
+  initialMessages,
+  initialReceipts,
+  initialMuted,
+}: {
+  branchId: string;
+  branchName: string;
+  branches: { id: string; name: string }[];
+  canSwitchBranch: boolean;
+  currentUserId: string;
+  members: ChatMember[];
+  initialMessages: ChatMessage[];
+  initialReceipts: ChatReceipt[];
+  initialMuted: boolean;
+}) {
+  const router = useRouter();
+  const toast = useToast();
+  const supabase = useMemo(() => createClient(), []);
+
+  const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
+  const [receipts, setReceipts] = useState<ChatReceipt[]>(initialReceipts);
+  const [isMuted, setIsMuted] = useState(initialMuted);
+  const [muteBusy, setMuteBusy] = useState(false);
+
+  const [text, setText] = useState("");
+  const [isUrgent, setIsUrgent] = useState(false);
+  const [mentionedIds, setMentionedIds] = useState<string[]>([]);
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  // Modals: Group Info, Avatar/Image Zoom, Message Read Info
+  const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [zoomMedia, setZoomMedia] = useState<{
+    url: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
+  const [infoMessageId, setInfoMessageId] = useState<string | null>(null);
+
+  // Voice Note state
+  const [recording, setRecording] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const memberById = useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members],
+  );
+
+  // Sync props saat pindah cabang
+  useEffect(() => {
+    setMessages(initialMessages);
+    setReceipts(initialReceipts);
+    setIsMuted(initialMuted);
+  }, [branchId, initialMessages, initialReceipts, initialMuted]);
+
+  // Scroll ke bawah saat pesan bertambah
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length]);
+
+  // Realtime subscription untuk pesan baru & status baca
+  useEffect(() => {
+    const channel = supabase
+      .channel(`branch-chat-${branchId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "branch_chat_messages",
+          filter: `branch_id=eq.${branchId}`,
+        },
+        (payload) => {
+          const row = payload.new as any;
+          const mapped: ChatMessage = {
+            id: row.id,
+            branchId: row.branch_id,
+            senderId: row.sender_id,
+            body: row.body,
+            mediaType: row.media_type ?? "text",
+            mediaPath: row.media_path ?? null,
+            mediaExpired: Boolean(row.media_expired),
+            audioDurationSec: row.audio_duration_sec ?? null,
+            isUrgent: Boolean(row.is_urgent),
+            pinnedUntil: row.pinned_until ?? null,
+            mentionedProfileIds: row.mentioned_profile_ids ?? [],
+            createdAt: row.created_at,
+          };
+          setMessages((prev) =>
+            prev.some((m) => m.id === mapped.id) ? prev : [...prev, mapped],
+          );
+          if (mapped.senderId !== currentUserId) {
+            void (supabase as any).rpc("mark_branch_chat_read", {
+              p_branch_id: branchId,
+            });
+          }
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "branch_chat_receipts",
+        },
+        (payload) => {
+          const r = payload.new as any;
+          if (!r?.message_id) return;
+          const mapped: ChatReceipt = {
+            messageId: r.message_id,
+            profileId: r.profile_id,
+            deliveredAt: r.delivered_at,
+            readAt: r.read_at ?? null,
+          };
+          setReceipts((prev) => {
+            const idx = prev.findIndex(
+              (x) =>
+                x.messageId === mapped.messageId &&
+                x.profileId === mapped.profileId,
+            );
+            if (idx >= 0) {
+              return prev.map((x, i) => (i === idx ? mapped : x));
+            }
+            return [...prev, mapped];
+          });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [branchId, currentUserId, supabase]);
+
+  // Mention autocomplete saat ketik @
+  const mentionQuery = useMemo(() => {
+    const m = text.match(/(?:^|\s)@([^\s@]*)$/);
+    return m ? m[1].toLowerCase() : null;
+  }, [text]);
+
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    return members
+      .filter(
+        (m) =>
+          m.id !== currentUserId &&
+          m.fullName.toLowerCase().includes(mentionQuery),
+      )
+      .slice(0, 6);
+  }, [mentionQuery, members, currentUserId]);
+
+  function insertMention(member: ChatMember) {
+    const nextText = text.replace(
+      /(?:^|\s)@([^\s@]*)$/,
+      (full) => `${full.startsWith(" ") ? " " : ""}@${member.fullName} `,
+    );
+    setText(nextText);
+    setMentionedIds((prev) =>
+      prev.includes(member.id) ? prev : [...prev, member.id],
+    );
+    inputRef.current?.focus();
+  }
+
+  // Pinned urgent messages (maks 7 hari)
+  const pinnedUrgentMessages = useMemo(() => {
+    const nowMs = Date.now();
+    return messages.filter(
+      (m) =>
+        m.isUrgent &&
+        m.pinnedUntil &&
+        new Date(m.pinnedUntil).getTime() > nowMs,
+    );
+  }, [messages]);
+
+  async function handleToggleMute() {
+    setMuteBusy(true);
+    const nextMuted = !isMuted;
+    const res = await toggleBranchChatMuteAction(branchId, nextMuted);
+    setMuteBusy(false);
+    if (!res.ok) {
+      toast.gagal("Gagal ubah notifikasi", res.message);
+      return;
+    }
+    setIsMuted(nextMuted);
+    toast.info(
+      nextMuted ? "Grup Chat Di-Mute" : "Notifikasi Grup Aktif",
+      nextMuted
+        ? "Hanya @mention dan pesan Urgent yang akan tetap berbunyi."
+        : "Semua pesan masuk grup akan mengirim notifikasi.",
+    );
+  }
+
+  async function handleSendText() {
+    if (!text.trim() || sending) return;
+    setSending(true);
+    const validMentions = mentionedIds.filter((id) => {
+      const m = memberById.get(id);
+      return m ? text.includes(`@${m.fullName}`) : false;
+    });
+    const res = await sendBranchChatMessageAction({
+      branchId,
+      body: text,
+      mediaType: "text",
+      isUrgent,
+      mentionedProfileIds: validMentions,
+    });
+    setSending(false);
+    if (!res.ok) {
+      toast.gagal("Gagal kirim pesan", res.message);
+      return;
+    }
+    setText("");
+    setIsUrgent(false);
+    setMentionedIds([]);
+    setShowEmoji(false);
+  }
+
+  async function handleUploadImage(file: File) {
+    setSending(true);
+    try {
+      const compressed = await compressChatImage(file);
+      const path = `${branchId}/${currentUserId}-${Date.now()}.webp`;
+      const { error: upErr } = await supabase.storage
+        .from("chat-media")
+        .upload(path, compressed, { contentType: "image/webp" });
+      if (upErr) throw new Error(upErr.message);
+
+      const res = await sendBranchChatMessageAction({
+        branchId,
+        body: text.trim(),
+        mediaType: "image",
+        mediaPath: path,
+        isUrgent,
+        mentionedProfileIds: mentionedIds,
+      });
+      if (!res.ok) throw new Error(res.message);
+      setText("");
+      setIsUrgent(false);
+      setMentionedIds([]);
+    } catch (err) {
+      toast.gagal(
+        "Gagal kirim foto",
+        err instanceof Error ? err.message : "Upload gagal",
+      );
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function startVoiceRecording() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+          ? "audio/mp4"
+          : "";
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 24000 })
+        : new MediaRecorder(stream);
+
+      recChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recChunksRef.current.push(ev.data);
+      };
+      recorder.start();
+      mediaRecorderRef.current = recorder;
+      setRecSeconds(0);
+      setRecording(true);
+      recTimerRef.current = setInterval(() => {
+        setRecSeconds((s) => {
+          if (s >= 119) {
+            void stopAndSendVoice();
+            return 120;
+          }
+          return s + 1;
+        });
+      }, 1000);
+    } catch {
+      toast.gagal(
+        "Mikrofon tidak tersedia",
+        "Izinkan akses mikrofon untuk merekam Voice Note.",
+      );
+    }
+  }
+
+  function cancelVoiceRecording() {
+    if (recTimerRef.current) clearInterval(recTimerRef.current);
+    const rec = mediaRecorderRef.current;
+    if (rec) {
+      rec.stream.getTracks().forEach((t) => t.stop());
+      if (rec.state !== "inactive") rec.stop();
+    }
+    mediaRecorderRef.current = null;
+    recChunksRef.current = [];
+    setRecording(false);
+    setRecSeconds(0);
+  }
+
+  async function stopAndSendVoice() {
+    if (recTimerRef.current) clearInterval(recTimerRef.current);
+    const rec = mediaRecorderRef.current;
+    if (!rec) return;
+    const duration = Math.max(1, recSeconds);
+
+    setRecording(false);
+    setSending(true);
+
+    await new Promise<void>((resolve) => {
+      rec.onstop = () => resolve();
+      if (rec.state !== "inactive") rec.stop();
+      else resolve();
+    });
+    rec.stream.getTracks().forEach((t) => t.stop());
+
+    try {
+      const blob = new Blob(recChunksRef.current, {
+        type: rec.mimeType || "audio/webm",
+      });
+      const ext = blob.type.includes("mp4") ? "m4a" : "webm";
+      const path = `${branchId}/vn-${currentUserId}-${Date.now()}.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from("chat-media")
+        .upload(path, blob, { contentType: blob.type || "audio/webm" });
+      if (upErr) throw new Error(upErr.message);
+
+      const res = await sendBranchChatMessageAction({
+        branchId,
+        body: "",
+        mediaType: "audio",
+        mediaPath: path,
+        audioDurationSec: duration,
+        isUrgent,
+        mentionedProfileIds: [],
+      });
+      if (!res.ok) throw new Error(res.message);
+      setIsUrgent(false);
+    } catch (err) {
+      toast.gagal(
+        "Gagal kirim Voice Note",
+        err instanceof Error ? err.message : "Upload gagal",
+      );
+    } finally {
+      mediaRecorderRef.current = null;
+      recChunksRef.current = [];
+      setRecSeconds(0);
+      setSending(false);
+    }
+  }
+
+  const receiptsByMsg = useMemo(() => {
+    const map = new Map<string, ChatReceipt[]>();
+    for (const r of receipts) {
+      const arr = map.get(r.messageId) ?? [];
+      arr.push(r);
+      map.set(r.messageId, arr);
+    }
+    return map;
+  }, [receipts]);
+
+  const infoMessage = infoMessageId
+    ? messages.find((m) => m.id === infoMessageId) ?? null
+    : null;
+  const infoReceipts = infoMessageId ? receiptsByMsg.get(infoMessageId) ?? [] : [];
+
+  return (
+    <div className="flex flex-col h-[calc(100dvh-var(--nav-h)-env(safe-area-inset-bottom))] md:h-dvh bg-[#efeae2]">
+      {/* Header Grup Chat (klik untuk detail anggota) */}
+      <header className="sticky top-0 z-30 bg-surface border-b border-border px-3 py-2.5 flex items-center justify-between gap-2 shadow-2xs pt-safe">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <Link
+            href="/dashboard"
+            className="w-9 h-9 rounded-[8px] bg-surface-variant flex items-center justify-center text-text-primary shrink-0 md:hidden"
+            aria-label="Kembali"
+          >
+            <Icon name="arrow_back" className="text-[20px]" />
+          </Link>
+          <button
+            type="button"
+            onClick={() => setGroupInfoOpen(true)}
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left hover:opacity-85 transition-opacity"
+          >
+            <div className="w-10 h-10 rounded-full primary-gradient text-white flex items-center justify-center shrink-0">
+              <Icon name="groups" className="text-[22px]" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h1 className="font-body-bold text-[14px] text-text-primary truncate">
+                Grup {branchName}
+              </h1>
+              <p className="font-caption text-[11px] text-text-muted truncate">
+                {members.length} anggota • Ketuk untuk lihat anggota
+              </p>
+            </div>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canSwitchBranch && branches.length > 1 && (
+            <select
+              value={branchId}
+              onChange={(e) => router.push(`/chat?branch=${e.target.value}`)}
+              className="h-9 px-2 rounded-[8px] border border-border bg-surface-container-low text-[12px] text-text-primary max-w-[130px]"
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            disabled={muteBusy}
+            onClick={handleToggleMute}
+            title={isMuted ? "Unmute Notifikasi" : "Mute Notifikasi"}
+            className={`h-9 px-2.5 rounded-[8px] border text-[12px] font-body-bold flex items-center gap-1 transition-colors ${
+              isMuted
+                ? "bg-amber-50 border-amber-200 text-amber-800"
+                : "bg-surface-variant border-border text-text-secondary"
+            }`}
+          >
+            <Icon
+              name={isMuted ? "notifications_off" : "notifications_active"}
+              className="text-[18px]"
+            />
+            <span className="hidden sm:inline">
+              {isMuted ? "Muted" : "Notif On"}
+            </span>
+          </button>
+        </div>
+      </header>
+
+      {/* Banner Pinned Urgent (7 Hari) */}
+      {pinnedUrgentMessages.length > 0 && (
+        <div className="bg-rose-50 border-b border-rose-200 px-3 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar">
+          <Icon name="push_pin" className="text-rose-600 text-[16px] shrink-0" />
+          <div className="flex gap-2">
+            {pinnedUrgentMessages.slice(-3).map((pm) => {
+              const sender = memberById.get(pm.senderId);
+              return (
+                <button
+                  key={pm.id}
+                  type="button"
+                  onClick={() => {
+                    document
+                      .getElementById(`chat-msg-${pm.id}`)
+                      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }}
+                  className="shrink-0 px-2.5 py-1 rounded-[8px] bg-white border border-rose-200 text-left max-w-[260px]"
+                >
+                  <span className="text-[10px] font-body-bold text-rose-700 block">
+                    URGENT • {sender?.fullName ?? "Staf"}
+                  </span>
+                  <span className="text-[11px] text-text-primary truncate block">
+                    {pm.body || (pm.mediaType === "image" ? "📷 Foto Urgent" : "🎤 Voice Note Urgent")}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Message List */}
+      <div className="flex-1 overflow-y-auto px-3 py-3 flex flex-col gap-2.5">
+        {messages.length === 0 ? (
+          <div className="m-auto text-center p-6 rounded-[12px] bg-white/80 border border-border max-w-xs">
+            <Icon name="forum" className="text-[36px] text-primary mx-auto mb-2" />
+            <p className="font-body-bold text-[14px] text-text-primary">
+              Belum ada pesan di Grup {branchName}
+            </p>
+            <p className="font-caption text-[12px] text-text-muted mt-1">
+              Mulai koordinasi cepat dengan seluruh staf cabang di sini.
+            </p>
+          </div>
+        ) : (
+          messages.map((msg) => {
+            const isOwn = msg.senderId === currentUserId;
+            const sender = memberById.get(msg.senderId);
+            const msgReceipts = (receiptsByMsg.get(msg.id) ?? []).filter(
+              (r) => r.profileId !== msg.senderId,
+            );
+            const isRead = msgReceipts.some((r) => Boolean(r.readAt));
+            const isDelivered = msgReceipts.length > 0;
+            const mediaUrl = mediaPublicUrl(msg.mediaPath);
+
+            return (
+              <div
+                key={msg.id}
+                id={`chat-msg-${msg.id}`}
+                className={`flex items-end gap-2 ${isOwn ? "justify-end" : "justify-start"}`}
+              >
+                {!isOwn && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (sender?.avatarUrl) {
+                        setZoomMedia({
+                          url: sender.avatarUrl,
+                          title: sender.fullName,
+                          subtitle: roleLabel(sender.role),
+                        });
+                      }
+                    }}
+                    className="w-8 h-8 rounded-full bg-brand-100 text-primary font-body-bold text-[11px] flex items-center justify-center shrink-0 overflow-hidden border border-white shadow-xs"
+                    title="Ketuk untuk zoom foto profil"
+                  >
+                    {sender?.avatarUrl ? (
+                      <img
+                        src={sender.avatarUrl}
+                        alt={sender.fullName}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      initials(sender?.fullName ?? "ST")
+                    )}
+                  </button>
+                )}
+
+                <div
+                  className={`max-w-[80%] sm:max-w-[65%] rounded-[12px] px-3 py-2 shadow-xs border ${
+                    msg.isUrgent
+                      ? "bg-rose-50 border-rose-300"
+                      : isOwn
+                        ? "bg-[#dcf8c6] border-emerald-200"
+                        : "bg-white border-border"
+                  }`}
+                >
+                  {/* Sender Header + Urgent Badge */}
+                  <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                    {!isOwn && (
+                      <>
+                        <span className="font-body-bold text-[12px] text-primary">
+                          {sender?.fullName ?? "Staf"}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-surface-container text-[10px] font-body-bold text-text-secondary">
+                          {roleLabel(sender?.role ?? "karyawan")}
+                        </span>
+                      </>
+                    )}
+                    {msg.isUrgent && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-body-bold tracking-wide">
+                        URGENT
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Media Content */}
+                  {msg.mediaType === "image" && (
+                    msg.mediaExpired ? (
+                      <div className="p-2 rounded bg-black/5 text-[11px] text-text-muted italic mb-1">
+                        📷 Foto sudah kedaluwarsa (&gt;20 hari)
+                      </div>
+                    ) : mediaUrl ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setZoomMedia({
+                            url: mediaUrl,
+                            title: sender?.fullName ?? "Foto Chat",
+                            subtitle: `${formatTimeWib(msg.createdAt)} WIB`,
+                          })
+                        }
+                        className="block mb-1.5 rounded-[8px] overflow-hidden border border-black/10"
+                      >
+                        <img
+                          src={mediaUrl}
+                          alt="Foto grup"
+                          className="max-h-60 w-auto object-cover"
+                        />
+                      </button>
+                    ) : null
+                  )}
+
+                  {msg.mediaType === "audio" && (
+                    msg.mediaExpired ? (
+                      <div className="p-2 rounded bg-black/5 text-[11px] text-text-muted italic mb-1">
+                        🎤 Voice Note sudah kedaluwarsa (&gt;20 hari)
+                      </div>
+                    ) : mediaUrl ? (
+                      <div className="flex flex-col gap-1 mb-1">
+                        <audio controls src={mediaUrl} className="max-w-[230px] h-9" />
+                        {msg.audioDurationSec && (
+                          <span className="text-[10px] text-text-muted">
+                            Durasi: {msg.audioDurationSec} detik
+                          </span>
+                        )}
+                      </div>
+                    ) : null
+                  )}
+
+                  {/* Body Text */}
+                  {msg.body && (
+                    <p className="font-body text-[13px] text-text-primary whitespace-pre-wrap break-words leading-snug">
+                      {msg.body}
+                    </p>
+                  )}
+
+                  {/* Footer Time + Checkmarks + Info Pesan */}
+                  <div className="flex items-center justify-end gap-1.5 mt-1">
+                    <span className="text-[10px] text-text-muted tabular-nums">
+                      {formatTimeWib(msg.createdAt)}
+                    </span>
+                    {isOwn && (
+                      <button
+                        type="button"
+                        onClick={() => setInfoMessageId(msg.id)}
+                        title="Lihat Info Pesan (Dibaca oleh)"
+                        className="inline-flex items-center gap-0.5 hover:opacity-75"
+                      >
+                        <Icon
+                          name={isDelivered ? "done_all" : "done"}
+                          className={`text-[15px] ${
+                            isRead ? "text-sky-500" : "text-slate-400"
+                          }`}
+                        />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Mention Autocomplete Dropdown */}
+      {mentionCandidates.length > 0 && (
+        <div className="bg-surface border-t border-border px-3 py-2 flex gap-1.5 overflow-x-auto no-scrollbar">
+          {mentionCandidates.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => insertMention(m)}
+              className="shrink-0 px-2.5 py-1.5 rounded-[8px] bg-brand-50 border border-brand-200 text-left flex items-center gap-1.5"
+            >
+              <span className="font-body-bold text-[12px] text-primary">
+                @{m.fullName}
+              </span>
+              <span className="text-[10px] text-text-muted">
+                {roleLabel(m.role)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Emoji Picker */}
+      {showEmoji && (
+        <div className="bg-surface border-t border-border px-3 py-2 grid grid-cols-8 sm:grid-cols-12 gap-1.5">
+          {QUICK_EMOJIS.map((em) => (
+            <button
+              key={em}
+              type="button"
+              onClick={() => setText((prev) => `${prev}${em}`)}
+              className="h-9 rounded hover:bg-surface-variant text-[20px] flex items-center justify-center"
+            >
+              {em}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Composer Bar */}
+      <div className="bg-surface border-t border-border px-2.5 py-2 pb-safe flex flex-col gap-1.5">
+        <div className="flex items-center justify-between px-1">
+          <button
+            type="button"
+            onClick={() => setIsUrgent((u) => !u)}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-body-bold flex items-center gap-1 border transition-colors ${
+              isUrgent
+                ? "bg-rose-600 text-white border-rose-600"
+                : "bg-surface-variant text-text-secondary border-border"
+            }`}
+          >
+            <Icon name="campaign" className="text-[14px]" />
+            {isUrgent ? "URGENT AKTIF (Pin 7 Hari)" : "Tandai Urgent"}
+          </button>
+          <span className="text-[10px] text-text-muted">
+            Ketik @nama untuk mention
+          </span>
+        </div>
+
+        {recording ? (
+          <div className="flex items-center justify-between gap-2 bg-rose-50 border border-rose-200 rounded-[10px] px-3 py-2">
+            <div className="flex items-center gap-2 text-rose-700 font-body-bold text-[13px] tabular-nums">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
+              Merekam Voice Note... {recSeconds}s / 120s
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={cancelVoiceRecording}
+                className="h-9 px-3 rounded-[8px] border border-border bg-white text-text-secondary text-[12px] font-body-bold"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={stopAndSendVoice}
+                className="h-9 px-3.5 rounded-[8px] bg-primary text-white text-[12px] font-body-bold flex items-center gap-1"
+              >
+                <Icon name="send" className="text-[16px]" />
+                Kirim VN
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowEmoji((v) => !v)}
+              className="w-10 h-10 rounded-[10px] bg-surface-variant text-text-secondary flex items-center justify-center shrink-0"
+              aria-label="Emoji"
+            >
+              <Icon name="mood" className="text-[22px]" />
+            </button>
+
+            <label
+              className="w-10 h-10 rounded-[10px] bg-surface-variant text-text-secondary flex items-center justify-center shrink-0 cursor-pointer"
+              title="Ambil Foto Kamera"
+            >
+              <Icon name="photo_camera" className="text-[20px]" />
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) void handleUploadImage(f);
+                }}
+              />
+            </label>
+
+            <label
+              className="w-10 h-10 rounded-[10px] bg-surface-variant text-text-secondary flex items-center justify-center shrink-0 cursor-pointer"
+              title="Pilih Gambar Galeri"
+            >
+              <Icon name="photo_library" className="text-[20px]" />
+              <input
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) void handleUploadImage(f);
+                }}
+              />
+            </label>
+
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSendText();
+                }
+              }}
+              placeholder="Tulis pesan..."
+              className="flex-1 min-h-[40px] max-h-24 px-3 py-2 rounded-[10px] border border-border bg-surface-container-low font-body text-[13px] text-text-primary outline-none focus:border-primary resize-none"
+            />
+
+            {text.trim().length > 0 ? (
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => void handleSendText()}
+                className="w-10 h-10 rounded-[10px] primary-gradient text-white flex items-center justify-center shrink-0 disabled:opacity-50"
+                aria-label="Kirim pesan"
+              >
+                <Icon name="send" className="text-[20px]" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => void startVoiceRecording()}
+                className="w-10 h-10 rounded-[10px] primary-gradient text-white flex items-center justify-center shrink-0 disabled:opacity-50"
+                aria-label="Rekam Voice Note"
+                title="Rekam Voice Note (maks 2 menit)"
+              >
+                <Icon name="mic" className="text-[20px]" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Modal Detail Anggota Grup Cabang */}
+      {groupInfoOpen && (
+        <Modal
+          open={groupInfoOpen}
+          onClose={() => setGroupInfoOpen(false)}
+          title={`Info Grup: ${branchName}`}
+        >
+          <div className="flex flex-col gap-3 max-h-[70vh] overflow-y-auto">
+            <div className="p-3 rounded-[10px] bg-brand-50 border border-brand-200 flex items-center gap-3">
+              <div className="w-11 h-11 rounded-full primary-gradient text-white flex items-center justify-center shrink-0">
+                <Icon name="groups" className="text-[24px]" />
+              </div>
+              <div>
+                <p className="font-body-bold text-[14px] text-text-primary">
+                  Grup {branchName}
+                </p>
+                <p className="font-caption text-[12px] text-text-secondary">
+                  {members.length} anggota aktif
+                </p>
+              </div>
+            </div>
+
+            <div className="divide-y divide-border-subtle">
+              {members.map((m) => (
+                <div key={m.id} className="py-2.5 flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (m.avatarUrl) {
+                        setZoomMedia({
+                          url: m.avatarUrl,
+                          title: m.fullName,
+                          subtitle: roleLabel(m.role),
+                        });
+                      }
+                    }}
+                    className="w-10 h-10 rounded-full bg-brand-100 text-primary font-body-bold text-[12px] flex items-center justify-center shrink-0 overflow-hidden"
+                  >
+                    {m.avatarUrl ? (
+                      <img
+                        src={m.avatarUrl}
+                        alt={m.fullName}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      initials(m.fullName)
+                    )}
+                  </button>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-body-bold text-[13px] text-text-primary truncate">
+                      {m.fullName} {m.id === currentUserId ? "(Anda)" : ""}
+                    </p>
+                    <p className="font-caption text-[11px] text-text-muted">
+                      {roleLabel(m.role)}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Modal Info Pesan (Dibaca oleh & Tersampaikan ke) */}
+      {infoMessage && (
+        <Modal
+          open={Boolean(infoMessage)}
+          onClose={() => setInfoMessageId(null)}
+          title="Info Pesan"
+        >
+          <div className="flex flex-col gap-3 max-h-[70vh] overflow-y-auto">
+            <div className="p-3 rounded-[8px] bg-surface-container-low border border-border text-[12px] text-text-primary">
+              {infoMessage.body ||
+                (infoMessage.mediaType === "image" ? "📷 Foto" : "🎤 Voice Note")}
+            </div>
+
+            <div>
+              <h4 className="font-body-bold text-[12px] text-sky-600 flex items-center gap-1 mb-1.5">
+                <Icon name="done_all" className="text-[16px]" />
+                Dibaca oleh ({infoReceipts.filter((r) => r.readAt).length})
+              </h4>
+              <div className="divide-y divide-border-subtle">
+                {infoReceipts
+                  .filter((r) => Boolean(r.readAt))
+                  .map((r) => {
+                    const m = memberById.get(r.profileId);
+                    return (
+                      <div key={r.profileId} className="py-2 flex items-center justify-between text-[12px]">
+                        <div>
+                          <span className="font-body-bold text-text-primary">
+                            {m?.fullName ?? "Staf"}
+                          </span>
+                          <span className="text-[11px] text-text-muted ml-1.5">
+                            ({roleLabel(m?.role ?? "karyawan")})
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-text-muted tabular-nums">
+                          {r.readAt ? `${formatTimeWib(r.readAt)} WIB` : "-"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                {infoReceipts.filter((r) => r.readAt).length === 0 && (
+                  <p className="text-[11px] text-text-muted py-1">Belum ada yang membaca</p>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <h4 className="font-body-bold text-[12px] text-text-secondary flex items-center gap-1 mb-1.5">
+                <Icon name="done_all" className="text-[16px] text-slate-400" />
+                Tersampaikan ke ({infoReceipts.length})
+              </h4>
+              <div className="divide-y divide-border-subtle">
+                {infoReceipts.map((r) => {
+                  const m = memberById.get(r.profileId);
+                  return (
+                    <div key={r.profileId} className="py-2 flex items-center justify-between text-[12px]">
+                      <span className="text-text-primary">{m?.fullName ?? "Staf"}</span>
+                      <span className="text-[11px] text-text-muted tabular-nums">
+                        {formatTimeWib(r.deliveredAt)} WIB
+                      </span>
+                    </div>
+                  );
+                })}
+                {infoReceipts.length === 0 && (
+                  <p className="text-[11px] text-text-muted py-1">Baru terkirim ke server</p>
+                )}
+              </div>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Lightbox Zoom Foto Profil / Gambar Chat */}
+      {zoomMedia && (
+        <div
+          className="fixed inset-0 z-[100] bg-black/90 flex flex-col items-center justify-center p-4"
+          onClick={() => setZoomMedia(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setZoomMedia(null)}
+            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center"
+          >
+            <Icon name="close" className="text-[24px]" />
+          </button>
+          <img
+            src={zoomMedia.url}
+            alt={zoomMedia.title}
+            className="max-h-[75vh] max-w-full rounded-[12px] object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
+          <div className="mt-3 text-center text-white">
+            <p className="font-body-bold text-[15px]">{zoomMedia.title}</p>
+            {zoomMedia.subtitle && (
+              <p className="font-caption text-[12px] text-white/75">
+                {zoomMedia.subtitle}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

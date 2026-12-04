@@ -87,6 +87,17 @@ export function DesktopSidebar({
     } as (typeof primaryRaw)[0]);
   }
 
+  // Inject Grup Chat Cabang agar selalu mudah diakses seluruh staf
+  if (!seen.has("/chat")) {
+    seen.add("/chat");
+    primaryNav.splice(3, 0, {
+      label: "Grup Chat",
+      icon: "forum",
+      href: "/chat",
+      permission: null,
+    } as (typeof primaryRaw)[0]);
+  }
+
   // Build secondary nav: profileMenuFor(role), deduplicated, up to 12 total combined
   const secondaryRaw = profileMenuFor(role, permissions);
   const secondaryNav: typeof secondaryRaw = [];

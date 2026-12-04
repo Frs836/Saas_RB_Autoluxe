@@ -87,6 +87,12 @@ export default async function DashboardPage() {
 
   const supabase = await createClient();
 
+  if (profile.homeBranchId) {
+    void (supabase as any).rpc("mark_branch_chat_delivered", {
+      p_branch_id: profile.homeBranchId,
+    });
+  }
+
   const canSeeBranchCash = can(role, "cash.view_branch", profile.permissions);
   const canSeeOwnHold = can(role, "cash.view_own_hold", profile.permissions);
 

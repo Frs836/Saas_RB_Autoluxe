@@ -11,6 +11,7 @@ import {
   PAYMENT_LABELS,
   isAvailableForSize,
   priceForSize,
+  publicTrackingUrl,
   whatsappLink,
   type PosService,
   type VehicleSize,
@@ -290,7 +291,7 @@ export function OrderDetailView({
   }
 
   const meta = STATUS_META[order.status] ?? STATUS_META.queued;
-  const trackUrl = `${origin.replace(/\/$/, "")}/track/${order.trackingToken}`;
+  const trackUrl = publicTrackingUrl(order.trackingToken);
 
   const photoUrl = (path: string) =>
     path.startsWith("http") ? path : `${STORAGE_PUBLIC_BASE}/${path}`;

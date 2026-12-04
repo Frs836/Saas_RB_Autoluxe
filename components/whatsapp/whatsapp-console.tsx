@@ -6,6 +6,8 @@ import {
   PAYMENT_LABELS,
   formatAngka,
   normalizeWaNumber,
+  publicTrackingHint,
+  publicTrackingUrl,
   whatsappLink,
 } from "@/lib/pos";
 import { Icon } from "@/components/ui/icon";
@@ -122,7 +124,7 @@ export function WhatsappConsole({
     }
 
     const greeting = `Halo ${selected.customerName || "Pelanggan"},`;
-    const trackUrl = `${origin.replace(/\/$/, "")}/track/${selected.trackingToken}`;
+    const trackUrl = publicTrackingUrl(selected.trackingToken) || publicTrackingHint(selected.trackingToken);
     const header =
       branchName && branchName.trim().toUpperCase() !== "RB AUTOLUXE"
         ? `*RB AUTOLUXE* - ${branchName.trim()}`

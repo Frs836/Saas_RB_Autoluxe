@@ -19,6 +19,7 @@ import {
   isAvailableForSize,
   isValidWaNumber,
   priceForSize,
+  publicTrackingUrl,
   sizeLabel,
   whatsappLink,
   type PosService,
@@ -466,7 +467,7 @@ export function PosConsole({
           total: Number(order.total_price ?? total),
           paymentMethod: paymentState === "unpaid" ? "Bayar Nanti" : (PAYMENT_LABELS[paymentMethod] ?? paymentMethod),
           paid: recordedState === "paid",
-          trackingUrl: `${window.location.origin}/track/${order.tracking_token as string}`,
+          trackingUrl: publicTrackingUrl(order.tracking_token as string),
           complaintWa: complaintWa ?? null,
         },
         waHref:

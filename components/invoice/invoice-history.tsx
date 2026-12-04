@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ThermalPrintButton } from "@/components/pos/thermal-print-button";
 import { Icon } from "@/components/ui/icon";
 import { formatDateWib, formatRupiah, formatTimeWib } from "@/lib/format";
-import { sizeLabel, whatsappLink, type VehicleSize } from "@/lib/pos";
+import { publicTrackingHint, publicTrackingUrl, sizeLabel, whatsappLink, type VehicleSize } from "@/lib/pos";
 import type { ThermalReceipt } from "@/lib/thermal";
 import { MaintenanceReminderPanel } from "@/components/invoice/maintenance-reminder-panel";
 import type { MaintenanceScheduleItem } from "@/app/actions/maintenance-schedule";
@@ -60,7 +60,7 @@ function toReceipt(row: InvoiceRow): ThermalReceipt {
     paymentMethod: PAYMENT_LABEL[row.paymentMethod] ?? row.paymentMethod,
     paid: row.paymentState === "paid",
     trackingUrl: row.trackingToken
-      ? `${typeof window === "undefined" ? "" : window.location.origin}/track/${row.trackingToken}`
+      ? publicTrackingUrl(row.trackingToken)
       : "",
     complaintWa: row.complaintWa ?? null,
   };
@@ -274,7 +274,7 @@ export function InvoiceHistory({
                     row.customerPhone,
                     `Halo ${row.customerName}, berikut salinan invoice ${row.invoiceNumber} dari RB Autoluxe. Nominal ${formatRupiah(row.totalPrice)}${
                       row.trackingToken
-                        ? `. Lacak status: ${typeof window !== "undefined" ? window.location.origin : ""}/track/${row.trackingToken}`
+                        ? `. ${publicTrackingHint(row.trackingToken)}`
                         : ""
                     }`,
                   )}
@@ -355,7 +355,7 @@ export function InvoiceHistory({
                         row.customerPhone,
                         `Halo ${row.customerName}, berikut salinan invoice ${row.invoiceNumber} dari RB Autoluxe. Nominal ${formatRupiah(row.totalPrice)}${
                           row.trackingToken
-                            ? `. Lacak status: ${typeof window !== "undefined" ? window.location.origin : ""}/track/${row.trackingToken}`
+                            ? `. ${publicTrackingHint(row.trackingToken)}`
                             : ""
                         }`,
                       )}

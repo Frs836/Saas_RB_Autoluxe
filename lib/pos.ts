@@ -180,3 +180,14 @@ export function buildReceiptText(params: {
   lines.push("Terima kasih telah mempercayakan kendaraan Anda di RB AUTOLUXE.");
   return lines.join("\n");
 }
+
+export function publicTrackingUrl(token: string): string {
+  const base = process.env.NEXT_PUBLIC_PUBLIC_WEB_URL?.trim().replace(/\/$/, "");
+  if (!base || !token) return "";
+  return `${base}/tracking/${encodeURIComponent(token)}`;
+}
+
+export function publicTrackingHint(token: string): string {
+  const url = publicTrackingUrl(token);
+  return url ? `${url} (Kode: ${token})` : `Kode Tracking: ${token}`;
+}

@@ -70,44 +70,61 @@ export function StockOpnameView({
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const selected = opnames.find((row) => row.id === selectedId) ?? null;
   const selectedLines = selected ? (linesByOpname[selected.id] ?? []) : [];
+  const filteredLines = search.trim()
+    ? selectedLines.filter((line) =>
+        line.item_name.toLowerCase().includes(search.trim().toLowerCase()),
+      )
+    : selectedLines;
   const readOnly = selected ? selected.status !== "draft" : true;
 
-  const handleExportExcel = useCallback(() => {
-    if (!selected) return;
-    const exportItems = selectedLines.map((line) => {
-      const draftVal = counts[line.item_id];
-      const physical =
-        draftVal !== undefined && draftVal !== ""
-          ? Number(draftVal)
-          : line.physical_qty;
-      const note = notes[line.item_id] !== undefined ? notes[line.item_id] : line.note;
-      const diff =
-        physical !== null ? physical - line.system_qty : line.difference;
-      return {
-        item_name: line.item_name,
-        unit: line.unit,
-        purchase_unit: line.purchase_unit,
-        purchase_content_qty: line.purchase_content_qty,
-        system_qty: line.system_qty,
-        physical_qty: physical,
-        difference: diff,
-        unit_cost: line.unit_cost,
-        note: note,
-      };
-    });
+  const handleExportExcel = useCallback(async () => {
+    if (!selected || exporting) return;
+    setError(null);
+    setExporting(true);
+    try {
+      const exportItems = selectedLines.map((line) => {
+        const draftVal = counts[line.item_id];
+        const physical =
+          draftVal !== undefined && draftVal !== ""
+            ? Number(draftVal)
+            : line.physical_qty;
+        const note = notes[line.item_id] !== undefined ? notes[line.item_id] : line.note;
+        const diff =
+          physical !== null ? physical - line.system_qty : line.difference;
+        return {
+          item_name: line.item_name,
+          unit: line.unit,
+          purchase_unit: line.purchase_unit,
+          purchase_content_qty: line.purchase_content_qty,
+          system_qty: line.system_qty,
+          physical_qty: physical,
+          difference: diff,
+          unit_cost: line.unit_cost,
+          note: note,
+        };
+      });
 
-    exportInventoryOpnameToExcel({
-      branchName: branchName || "Cabang",
-      periodMonth: selected.period_month,
-      status: selected.status,
-      items: exportItems,
-    });
-  }, [selected, selectedLines, counts, notes, branchName]);
+      await exportInventoryOpnameToExcel({
+        branchName: branchName || "Cabang",
+        periodMonth: selected.period_month,
+        status: selected.status,
+        items: exportItems,
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Gagal mengekspor file Excel.",
+      );
+    } finally {
+      setExporting(false);
+    }
+  }, [selected, selectedLines, counts, notes, branchName, exporting]);
 
   const openOpname = useCallback(async () => {
     if (!branchId) return;
@@ -223,6 +240,62 @@ export function StockOpnameView({
     router.refresh();
   }, [counts, notes, router, selected, selectedLines]);
 
+  const refreshDraftStock = useCallback(async () => {
+    if (!selected || selected.status !== "draft") return;
+    setError(null);
+    setSuccess(null);
+    setBusy(true);
+
+    const supabase = createClient();
+    const { error: rpcError } = await (supabase as any).rpc(
+      "refresh_stock_opname_draft",
+      { p_opname_id: selected.id },
+    );
+    setBusy(false);
+
+    if (rpcError) {
+      setError(rpcError.message);
+      return;
+    }
+
+    setSuccess("Stok sistem pada draf berhasil diperbarui dari data terkini.");
+    router.refresh();
+  }, [router, selected]);
+
+  const deleteDraft = useCallback(async () => {
+    if (!selected || selected.status !== "draft") return;
+    if (
+      !window.confirm(
+        `Hapus draf opname ${periodLabel(selected.period_month)}? Data hitungan draf yang belum dikirim akan dihapus permanen.`,
+      )
+    ) {
+      return;
+    }
+
+    setError(null);
+    setSuccess(null);
+    setBusy(true);
+
+    const supabase = createClient();
+    const { error: rpcError } = await (supabase as any).rpc(
+      "delete_stock_opname_draft",
+      { p_opname_id: selected.id },
+    );
+    setBusy(false);
+
+    if (rpcError) {
+      setError(rpcError.message);
+      return;
+    }
+
+    const next = opnames.find((row) => row.id !== selected.id);
+    setSelectedId(next?.id ?? "");
+    setCounts({});
+    setNotes({});
+    setSuccess("Sesi draf opname berhasil dihapus.");
+    router.refresh();
+  }, [opnames, router, selected]);
+
   if (!branchId) {
     return (
       <div className="px-gutter py-6">
@@ -337,15 +410,40 @@ export function StockOpnameView({
             <span className="font-body-bold text-body-bold text-text-primary">
               Hitung fisik {periodLabel(selected.period_month)}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              {!readOnly ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={refreshDraftStock}
+                    className="h-8 px-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container text-text-primary font-caption text-caption font-semibold flex items-center gap-1.5 transition-colors border border-border-subtle disabled:opacity-60"
+                    title="Ambil ulang stok sistem terbaru ke draf ini"
+                  >
+                    <Icon name="refresh" className="text-[16px]" />
+                    Perbarui Stok
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={deleteDraft}
+                    className="h-8 px-2.5 rounded-xl bg-danger-surface hover:opacity-90 text-danger-text font-caption text-caption font-semibold flex items-center gap-1.5 transition-opacity border border-danger-base/20 disabled:opacity-60"
+                    title="Hapus sesi draf ini agar bisa buka ulang"
+                  >
+                    <Icon name="delete" className="text-[16px]" />
+                    Hapus Draf
+                  </button>
+                </>
+              ) : null}
               <button
                 type="button"
+                disabled={exporting}
                 onClick={handleExportExcel}
-                className="h-8 px-2.5 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-700 font-caption text-caption font-semibold flex items-center gap-1.5 transition-colors border border-brand-200/60 shadow-sm"
+                className="h-8 px-2.5 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-700 font-caption text-caption font-semibold flex items-center gap-1.5 transition-colors border border-brand-200/60 shadow-sm disabled:opacity-60"
                 title="Download Laporan Stok Opname (.xlsx)"
               >
                 <Icon name="download" className="text-[16px]" />
-                Export Excel
+                {exporting ? "Mengekspor..." : "Export Excel"}
               </button>
               <span className="px-2.5 py-0.5 rounded-full bg-surface-container text-text-secondary font-micro-badge text-micro-badge">
                 {readOnly ? "Sudah dikirim" : "Draf"}
@@ -353,12 +451,49 @@ export function StockOpnameView({
             </div>
           </div>
 
+          {selectedLines.length > 0 ? (
+            <div className="flex flex-col gap-1.5">
+              <div className="relative flex items-center">
+                <Icon
+                  name="search"
+                  className="text-[18px] text-text-muted absolute left-3 pointer-events-none"
+                />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Cari nama produk atau bahan..."
+                  className="w-full h-10 pl-9 pr-9 rounded-xl bg-surface-container-low border border-border-subtle font-body text-body text-text-primary outline-none focus:ring-2 focus:ring-brand-400"
+                />
+                {search ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    aria-label="Hapus pencarian"
+                    className="absolute right-2.5 text-text-muted hover:text-text-primary"
+                  >
+                    <Icon name="close" className="text-[18px]" />
+                  </button>
+                ) : null}
+              </div>
+              {search.trim() ? (
+                <span className="font-micro-badge text-micro-badge text-text-muted px-1">
+                  Menampilkan {filteredLines.length} dari {selectedLines.length} item
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
           {selectedLines.length === 0 ? (
             <p className="font-caption text-caption text-text-muted">
               Belum ada item stok pada cabang ini.
             </p>
+          ) : filteredLines.length === 0 ? (
+            <p className="font-caption text-caption text-text-muted py-4 text-center">
+              Tidak ada produk yang cocok dengan pencarian &ldquo;{search.trim()}&rdquo;.
+            </p>
           ) : (
-            selectedLines.map((line) => {
+            filteredLines.map((line) => {
               const draftValue = counts[line.item_id];
               const shown =
                 draftValue !== undefined

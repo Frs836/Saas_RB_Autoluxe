@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { formatTimeWib, initials } from "@/lib/format";
+import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 import {
   ATTENDANCE_ROLE_LABELS,
   ATTENDANCE_STATUS_LABELS,
@@ -614,7 +615,7 @@ export function RekapConsole({
             ? `Rekap-Bulanan-${bulan}.xlsx`
             : `Rekap-3-Bulan-${rentang.from}_sd_${rentang.to}.xlsx`;
 
-      XLSX.writeFile(wb, nama);
+      await exportWorkbookXlsx(XLSX, wb, nama);
     } catch (err) {
       setAuditError(
         err instanceof Error

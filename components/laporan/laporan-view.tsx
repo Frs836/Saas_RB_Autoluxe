@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Icon } from "@/components/ui/icon";
+import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 
 type Series = { label: string; income: number; expense: number };
 
@@ -225,7 +226,7 @@ export function LaporanView({ data }: { data: LaporanData }) {
       const stamp = new Date(data.generatedAt)
         .toISOString()
         .slice(0, 10);
-      XLSX.writeFile(wb, `Laporan-RB-Autoluxe-${stamp}.xlsx`);
+      await exportWorkbookXlsx(XLSX, wb, `Laporan-RB-Autoluxe-${stamp}.xlsx`);
     } catch {
       setExportError("Gagal membuat berkas Excel. Coba lagi.");
     } finally {

@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Icon } from "@/components/ui/icon";
 import { useRouter } from "next/navigation";
+import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 import { bulkCreateStaffProfiles, type CreateStaffData } from "@/app/actions/staff";
 
 type ImportType = "inventory" | "cash_flow" | "staff";
@@ -135,7 +136,7 @@ export function BulkImportConsole({
       ...tmpl.headers.map((h) => [h, ""]),
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(guide), "Petunjuk");
-    XLSX.writeFile(wb, `template_${activeType}.xlsx`);
+    await exportWorkbookXlsx(XLSX, wb, `template_${activeType}.xlsx`);
   }
 
   async function handleImport() {

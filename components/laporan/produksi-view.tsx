@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Icon } from "@/components/ui/icon";
+import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 
 export type MaterialItem = {
   item_id: string;
@@ -196,7 +197,8 @@ export function ProduksiView({
         "Akumulasi_Bahan"
       );
 
-      XLSX.writeFile(
+      await exportWorkbookXlsx(
+        XLSX,
         wb,
         `Laporan_Biaya_Produksi_${new Date().toISOString().slice(0, 10)}.xlsx`
       );

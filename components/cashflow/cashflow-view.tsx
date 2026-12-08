@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Icon } from "@/components/ui/icon";
 import { formatRupiah, formatTimeWib } from "@/lib/format";
+import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 import { roleLabel } from "@/lib/rbac";
 
 type CashFlowTx = {
@@ -217,7 +218,7 @@ export function CashFlowView({
     XLSX.utils.book_append_sheet(wb, wsTx, "Transaksi");
 
     const fileName = `ArusKas_${from}_${to}.xlsx`;
-    XLSX.writeFile(wb, fileName);
+    await exportWorkbookXlsx(XLSX, wb, fileName);
   }
 
   const inflow  = report?.inflow;

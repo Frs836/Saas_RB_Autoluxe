@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import { formatAngka } from "@/lib/pos";
+import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 
 function getMonthName(monthNumber: number): string {
   const names = [
@@ -28,7 +29,7 @@ export type InventoryOpnameExportItem = {
   note?: string | null;
 };
 
-export function exportInventoryOpnameToExcel({
+export async function exportInventoryOpnameToExcel({
   branchName,
   periodMonth,
   status,
@@ -131,7 +132,7 @@ export function exportInventoryOpnameToExcel({
   XLSX.utils.book_append_sheet(wb, ws, "Stok Opname");
 
   const filename = `Stok Opname ${periodLabel} - ${branchName}.xlsx`;
-  XLSX.writeFile(wb, filename);
+  await exportWorkbookXlsx(XLSX, wb, filename);
 }
 
 export type BundleOpnameExportItem = {
@@ -147,7 +148,7 @@ export type BundleOpnameExportItem = {
   note?: string | null;
 };
 
-export function exportBundleOpnameToExcel({
+export async function exportBundleOpnameToExcel({
   branchName,
   periodMonth,
   status,
@@ -250,5 +251,5 @@ export function exportBundleOpnameToExcel({
   XLSX.utils.book_append_sheet(wb, ws, "Opname Racikan");
 
   const filename = `Stok Opname Racikan ${periodLabel} - ${branchName}.xlsx`;
-  XLSX.writeFile(wb, filename);
+  await exportWorkbookXlsx(XLSX, wb, filename);
 }

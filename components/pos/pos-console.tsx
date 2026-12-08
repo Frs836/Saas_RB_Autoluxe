@@ -30,7 +30,29 @@ import type { Role } from "@/lib/rbac";
 import { Icon } from "@/components/ui/icon";
 import { useSingleFlight } from "@/lib/use-single-flight";
 
-type CartLine = { serviceId: string; qty: number; customPrice?: number; discountNote?: string };
+type CartLine = {
+  lineKey: string;
+  serviceId: string;
+  vehicleSize: VehicleSize;
+  qty: number;
+  customPrice?: number;
+  discountNote?: string;
+};
+
+const ALL_VEHICLE_SIZES: VehicleSize[] = [
+  "S",
+  "M",
+  "L",
+  "XL",
+  "Motor S",
+  "Motor M",
+  "Motor L",
+  "Motor XL",
+];
+
+function makeLineKey(serviceId: string, vehicleSize: VehicleSize): string {
+  return `${serviceId}::${vehicleSize}`;
+}
 
 type CustomCartLine = {
   tempId: string;
@@ -94,6 +116,7 @@ export function PosConsole({
   const [size, setSize] = useState<VehicleSize>("M");
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState<string>("all");
+  const [cardSizeMap, setCardSizeMap] = useState<Record<string, VehicleSize>>({});
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customCart, setCustomCart] = useState<CustomCartLine[]>([]);
   const [showCustomForm, setShowCustomForm] = useState(false);
@@ -133,13 +156,23 @@ export function PosConsole({
       cart.flatMap((line) => {
         const service = serviceById.get(line.serviceId);
         if (!service) return [];
-        const catalogPrice = priceForSize(service, effSize);
+        const catalogPrice = priceForSize(service, line.vehicleSize);
         if (catalogPrice <= 0) return [];
-        // Pakai custom price jika ada, otherwise harga katalog
+        // Pakai custom price jika ada, otherwise harga katalog sesuai ukuran item
         const price = line.customPrice !== undefined ? line.customPrice : catalogPrice;
-        return [{ serviceId: line.serviceId, qty: line.qty, service, price, catalogPrice, customPrice: line.customPrice, discountNote: line.discountNote }];
+        return [{
+          lineKey: line.lineKey,
+          serviceId: line.serviceId,
+          vehicleSize: line.vehicleSize,
+          qty: line.qty,
+          service,
+          price,
+          catalogPrice,
+          customPrice: line.customPrice,
+          discountNote: line.discountNote,
+        }];
       }),
-    [cart, serviceById, effSize],
+    [cart, serviceById],
   );
 
   const servicesTotal = resolved.reduce((sum, line) => sum + line.price * line.qty, 0);
@@ -171,27 +204,37 @@ export function PosConsole({
     (s) => query === "" || s.name.toLowerCase().includes(query),
   );
 
-  function qtyInCart(id: string) {
-    return cart.find((l) => l.serviceId === id)?.qty ?? 0;
+  function resolveCardSize(service: PosService): VehicleSize {
+    const picked = cardSizeMap[service.id];
+    if (picked && isAvailableForSize(service, picked)) return picked;
+    if (isAvailableForSize(service, effSize)) return effSize;
+    return ALL_VEHICLE_SIZES.find((sz) => isAvailableForSize(service, sz)) ?? effSize;
   }
 
-  function addToCart(id: string) {
+  function qtyInCart(id: string, vs: VehicleSize) {
+    const key = makeLineKey(id, vs);
+    return cart.find((l) => l.lineKey === key)?.qty ?? 0;
+  }
+
+  function addToCart(id: string, vs: VehicleSize) {
+    const key = makeLineKey(id, vs);
     setCart((prev) => {
-      const existing = prev.find((l) => l.serviceId === id);
+      const existing = prev.find((l) => l.lineKey === key);
       if (existing) {
         return prev.map((l) =>
-          l.serviceId === id ? { ...l, qty: l.qty + 1 } : l,
+          l.lineKey === key ? { ...l, qty: l.qty + 1 } : l,
         );
       }
-      return [...prev, { serviceId: id, qty: 1 }];
+      return [...prev, { lineKey: key, serviceId: id, vehicleSize: vs, qty: 1 }];
     });
   }
 
-  function changeQty(id: string, delta: number) {
+  function changeQty(id: string, vs: VehicleSize, delta: number) {
+    const key = makeLineKey(id, vs);
     setCart((prev) =>
       prev
         .map((l) =>
-          l.serviceId === id ? { ...l, qty: Math.max(0, l.qty + delta) } : l,
+          l.lineKey === key ? { ...l, qty: Math.max(0, l.qty + delta) } : l,
         )
         .filter((l) => l.qty > 0),
     );
@@ -334,9 +377,10 @@ export function PosConsole({
         ...resolved.map((line) => ({
           service_id: line.serviceId,
           is_custom: false,
-          name: line.service.name,
+          name: `${line.service.name} (${line.vehicleSize})`,
           price: line.price,
           qty: line.qty,
+          vehicle_size: line.vehicleSize,
           ...(line.customPrice !== undefined ? { custom_price: line.customPrice } : {}),
           ...(line.discountNote ? { discount_note: line.discountNote } : {}),
         })),
@@ -349,6 +393,7 @@ export function PosConsole({
           ...(c.note ? { note: c.note } : {}),
         })),
       ];
+      const primaryOrderSize = resolved[0]?.vehicleSize ?? effSize;
       const mainNames = resolved
         .filter((l) => !l.service.is_addon)
         .map((l) => l.service.name);
@@ -380,7 +425,7 @@ export function PosConsole({
       const result = await createPosOrder({
         p_license_plate: licensePlate.trim().toUpperCase(),
         p_vehicle_model: vehicleModel.trim(),
-        p_vehicle_size: effSize,
+        p_vehicle_size: primaryOrderSize,
         p_customer_name: customerName.trim(),
         p_customer_phone: customerPhone.trim(),
         p_service_package: servicePackage,
@@ -809,11 +854,21 @@ export function PosConsole({
               ) : (
                 <div className="grid grid-cols-2 gap-3">
                   {filteredMain.map((service) => {
-                    const qty = qtyInCart(service.id);
+                    const activeSize = resolveCardSize(service);
+                    const qty = qtyInCart(service.id, activeSize);
+                    const sizesForCard = ALL_VEHICLE_SIZES.filter((sz) => isAvailableForSize(service, sz));
+                    const otherLines = cart.filter((l) => l.serviceId === service.id && l.vehicleSize !== activeSize);
                     return (
                       <div key={service.id} className="clay-card rounded-[10px] p-3 flex flex-col gap-2">
-                        <div className="w-9 h-9 rounded-[8px] bg-brand-50 border border-brand-200 flex items-center justify-center">
-                          <Icon name={CATEGORY_ICONS[service.category] ?? "build"} className="text-primary text-[20px]" />
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="w-9 h-9 rounded-[8px] bg-brand-50 border border-brand-200 flex items-center justify-center shrink-0">
+                            <Icon name={CATEGORY_ICONS[service.category] ?? "build"} className="text-primary text-[20px]" />
+                          </div>
+                          {otherLines.length > 0 ? (
+                            <span className="font-micro-badge text-[10px] px-1.5 py-0.5 rounded bg-brand-50 text-primary border border-brand-200 truncate">
+                              +{otherLines.map((l) => `${l.qty}x ${l.vehicleSize}`).join(", ")}
+                            </span>
+                          ) : null}
                         </div>
                         <div className="flex flex-col">
                           <span className="font-body-bold text-body-bold text-text-primary leading-tight line-clamp-2">
@@ -823,14 +878,38 @@ export function PosConsole({
                             {CATEGORY_LABELS[service.category] ?? service.category}
                           </span>
                         </div>
+                        {sizesForCard.length > 1 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {sizesForCard.map((sz) => {
+                              const isPicked = sz === activeSize;
+                              const countForSz = qtyInCart(service.id, sz);
+                              return (
+                                <button
+                                  key={sz}
+                                  type="button"
+                                  onClick={() => setCardSizeMap((prev) => ({ ...prev, [service.id]: sz }))}
+                                  className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold border transition-colors ${
+                                    isPicked
+                                      ? "bg-primary text-white border-primary"
+                                      : countForSz > 0
+                                        ? "bg-brand-50 text-primary border-brand-300"
+                                        : "bg-surface-variant text-text-secondary border-border-subtle hover:bg-border-subtle"
+                                  }`}
+                                >
+                                  {sz}{countForSz > 0 ? ` (${countForSz})` : ""}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : null}
                         <span className="font-body-bold text-body-bold text-primary tabular-nums">
-                          {formatRupiah(priceForSize(service, effSize))}
+                          {formatRupiah(priceForSize(service, activeSize))}
                         </span>
                         {qty > 0 ? (
-                          <div className="flex items-center justify-between bg-surface-variant rounded-[8px] p-1">
+                          <div className="flex items-center justify-between bg-surface-variant rounded-[8px] p-1 mt-auto">
                             <button
                               type="button"
-                              onClick={() => changeQty(service.id, -1)}
+                              onClick={() => changeQty(service.id, activeSize, -1)}
                               className="w-11 h-11 rounded-[6px] bg-surface border border-border-subtle flex items-center justify-center hover:bg-border-subtle transition-colors duration-150"
                             >
                               <Icon name="remove" className="text-[18px] text-text-secondary" />
@@ -840,7 +919,7 @@ export function PosConsole({
                             </span>
                             <button
                               type="button"
-                              onClick={() => changeQty(service.id, 1)}
+                              onClick={() => changeQty(service.id, activeSize, 1)}
                               className="w-11 h-11 rounded-[6px] bg-primary hover:bg-primary-hover text-white flex items-center justify-center transition-colors duration-150"
                             >
                               <Icon name="add" className="text-[18px]" />
@@ -849,11 +928,11 @@ export function PosConsole({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => addToCart(service.id)}
-                            className="min-h-[44px] rounded-[8px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary font-caption text-caption flex items-center justify-center gap-1 transition-colors duration-150"
+                            onClick={() => addToCart(service.id, activeSize)}
+                            className="min-h-[44px] mt-auto rounded-[8px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary font-caption text-caption flex items-center justify-center gap-1 transition-colors duration-150"
                           >
                             <Icon name="add" className="text-[16px]" />
-                            Tambah
+                            Tambah ({activeSize})
                           </button>
                         )}
                       </div>
@@ -870,53 +949,81 @@ export function PosConsole({
                 </h2>
                 <div className="flex flex-col gap-2">
                   {filteredAddon.map((service) => {
-                    const qty = qtyInCart(service.id);
+                    const activeSize = resolveCardSize(service);
+                    const qty = qtyInCart(service.id, activeSize);
+                    const sizesForCard = ALL_VEHICLE_SIZES.filter((sz) => isAvailableForSize(service, sz));
                     return (
                       <div
                         key={service.id}
-                        className="clay-card rounded-[10px] p-3 flex items-center gap-3"
+                        className="clay-card rounded-[10px] p-3 flex flex-col gap-2"
                       >
-                        <div className="w-10 h-10 rounded-[8px] bg-surface-variant flex items-center justify-center shrink-0">
-                          <Icon name="add_circle" className="text-primary text-[20px]" />
-                        </div>
-                        <div className="flex flex-col min-w-0 flex-1">
-                          <span className="font-body-bold text-body-bold text-text-primary truncate">
-                            {service.name}
-                          </span>
-                          <span className="font-body-bold text-body-bold text-primary tabular-nums">
-                            {formatRupiah(priceForSize(service, effSize))}
-                          </span>
-                        </div>
-                        {qty > 0 ? (
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => changeQty(service.id, -1)}
-                              className="w-11 h-11 rounded-[8px] bg-surface-variant border border-border-subtle flex items-center justify-center"
-                            >
-                              <Icon name="remove" className="text-[18px] text-text-secondary" />
-                            </button>
-                            <span className="font-body-bold text-body-bold text-text-primary w-5 text-center tabular-nums">
-                              {qty}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => changeQty(service.id, 1)}
-                              className="w-11 h-11 rounded-[8px] bg-primary hover:bg-primary-hover text-white flex items-center justify-center"
-                            >
-                              <Icon name="add" className="text-[18px]" />
-                            </button>
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-[8px] bg-surface-variant flex items-center justify-center shrink-0">
+                            <Icon name="add_circle" className="text-primary text-[20px]" />
                           </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => addToCart(service.id)}
-                            aria-label={`Tambah ${service.name}`}
-                            className="w-11 h-11 rounded-[8px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary flex items-center justify-center transition-colors duration-150"
-                          >
-                            <Icon name="add" className="text-[20px]" />
-                          </button>
-                        )}
+                          <div className="flex flex-col min-w-0 flex-1">
+                            <span className="font-body-bold text-body-bold text-text-primary truncate">
+                              {service.name}
+                            </span>
+                            <span className="font-body-bold text-body-bold text-primary tabular-nums">
+                              {formatRupiah(priceForSize(service, activeSize))}
+                            </span>
+                          </div>
+                          {qty > 0 ? (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => changeQty(service.id, activeSize, -1)}
+                                className="w-11 h-11 rounded-[8px] bg-surface-variant border border-border-subtle flex items-center justify-center"
+                              >
+                                <Icon name="remove" className="text-[18px] text-text-secondary" />
+                              </button>
+                              <span className="font-body-bold text-body-bold text-text-primary w-5 text-center tabular-nums">
+                                {qty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => changeQty(service.id, activeSize, 1)}
+                                className="w-11 h-11 rounded-[8px] bg-primary hover:bg-primary-hover text-white flex items-center justify-center"
+                              >
+                                <Icon name="add" className="text-[18px]" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => addToCart(service.id, activeSize)}
+                              aria-label={`Tambah ${service.name} (${activeSize})`}
+                              className="w-11 h-11 rounded-[8px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary flex items-center justify-center transition-colors duration-150"
+                            >
+                              <Icon name="add" className="text-[20px]" />
+                            </button>
+                          )}
+                        </div>
+                        {sizesForCard.length > 1 ? (
+                          <div className="flex flex-wrap gap-1 pl-13">
+                            {sizesForCard.map((sz) => {
+                              const isPicked = sz === activeSize;
+                              const countForSz = qtyInCart(service.id, sz);
+                              return (
+                                <button
+                                  key={sz}
+                                  type="button"
+                                  onClick={() => setCardSizeMap((prev) => ({ ...prev, [service.id]: sz }))}
+                                  className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold border transition-colors ${
+                                    isPicked
+                                      ? "bg-primary text-white border-primary"
+                                      : countForSz > 0
+                                        ? "bg-brand-50 text-primary border-brand-300"
+                                        : "bg-surface-variant text-text-secondary border-border-subtle hover:bg-border-subtle"
+                                  }`}
+                                >
+                                  {sz}{countForSz > 0 ? ` (${countForSz})` : ""}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : null}
                       </div>
                     );
                   })}
@@ -1416,16 +1523,21 @@ export function PosConsole({
                 </span>
               </div>
               {resolved.map((line) => (
-                <div key={line.serviceId} className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between font-body text-body">
-                    <span className="text-text-secondary">
-                      {line.qty}x {line.service.name}
-                    </span>
+                <div key={line.lineKey} className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between font-body text-body gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-text-secondary truncate">
+                        {line.qty}x {line.service.name}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-brand-50 border border-brand-200 text-primary text-[10px] font-semibold shrink-0">
+                        {line.vehicleSize}
+                      </span>
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
                         const input = window.prompt(
-                          `Harga khusus untuk "${line.service.name}":\n(Kosongkan untuk pakai harga katalog: ${formatRupiah(line.catalogPrice)})`,
+                          `Harga khusus untuk "${line.service.name} (${line.vehicleSize})":\n(Kosongkan untuk pakai harga katalog: ${formatRupiah(line.catalogPrice)})`,
                           line.customPrice !== undefined ? String(line.customPrice) : ""
                         );
                         if (input === null) return;
@@ -1444,7 +1556,7 @@ export function PosConsole({
                         }
 
                         setCart(prev => prev.map(c =>
-                          c.serviceId === line.serviceId
+                          c.lineKey === line.lineKey
                             ? { ...c, customPrice: newPrice, discountNote: note }
                             : c
                         ));

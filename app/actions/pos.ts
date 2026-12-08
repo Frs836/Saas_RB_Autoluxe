@@ -22,6 +22,7 @@ export type CreateOrderParams = {
     name: string;
     price: number;
     qty: number;
+    vehicle_size?: VehicleSize;
     note?: string;
     custom_price?: number;
     discount_note?: string;

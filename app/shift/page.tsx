@@ -72,8 +72,7 @@ export default async function ShiftPage() {
 
   const today = wibNow().dateIso;
 
-  const [branchRes, handoffRes, cashRes] = await Promise.all([
-
+  const [branchRes, openHandoffRes, todayHandoffRes] = await Promise.all([
     supabase
       .from("branches")
       .select("branch_name, operating_open_time, operating_close_time")
@@ -85,17 +84,33 @@ export default async function ShiftPage() {
         "id, shift_date, opening_cash, expected_cash, actual_cash, difference, unknown_method_cash, status, notes, opened_at, closed_at, opened_by, closed_by",
       )
       .eq("branch_id", branchId)
-      .eq("shift_date", today)
+      .eq("status", "open")
       .order("opened_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
     supabase
-      .from("cash_flow")
-      .select("type, amount, payment_method")
+      .from("shift_handoffs")
+      .select(
+        "id, shift_date, opening_cash, expected_cash, actual_cash, difference, unknown_method_cash, status, notes, opened_at, closed_at, opened_by, closed_by",
+      )
       .eq("branch_id", branchId)
-      .gte("created_at", `${today}T00:00:00+07:00`)
-      .lte("created_at", `${today}T23:59:59.999+07:00`),
+      .eq("shift_date", today)
+      .order("opened_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ]);
+
+  const handoffRow = openHandoffRes.data ?? todayHandoffRes.data ?? null;
+  const shiftStartIso = handoffRow?.opened_at ?? `${today}T00:00:00+07:00`;
+  const shiftEndIso = handoffRow?.closed_at ?? new Date().toISOString();
+
+  const cashRes = await supabase
+    .from("cash_flow")
+    .select("type, amount, payment_method")
+    .eq("branch_id", branchId)
+    .gte("created_at", shiftStartIso)
+    .lte("created_at", shiftEndIso);
+  const handoffRes = { data: handoffRow };
 
   const { data: cashHoldsRaw } = branchId
     ? await (supabase as any)
@@ -106,8 +121,8 @@ export default async function ShiftPage() {
         .eq("branch_id", branchId)
         .eq("payment_state", "paid")
         .not("cash_hold_profile_id", "is", null)
-        .gte("created_at", `${today}T00:00:00+07:00`)
-        .lte("created_at", `${today}T23:59:59+07:00`)
+        .gte("created_at", shiftStartIso)
+        .lte("created_at", shiftEndIso)
     : { data: [] };
 
   type CashHoldRow = {

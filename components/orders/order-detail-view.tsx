@@ -19,6 +19,7 @@ import {
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
 import { OrderPaymentModal } from "@/components/pos/order-payment-modal";
+import { FixPaymentMethodModal } from "@/components/pos/fix-payment-method-modal";
 import {
   applyOrderStatusAction,
   advanceHandoverAction,
@@ -187,6 +188,7 @@ export function OrderDetailView({
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showPayModal, setShowPayModal] = useState(false);
+  const [showFixMethodModal, setShowFixMethodModal] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
@@ -922,12 +924,36 @@ export function OrderDetailView({
               </p>
             </div>
             <div className="rounded-[8px] bg-surface-variant border border-border-subtle px-3 py-2.5">
-              <p className="font-caption text-caption text-text-muted">Pembayaran</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-caption text-caption text-text-muted">Pembayaran</p>
+                {canEditItems && order.paymentState !== "unpaid" && order.status !== "cancelled" ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowFixMethodModal(true)}
+                    className="font-micro-badge text-micro-badge text-primary hover:underline"
+                  >
+                    Ubah Metode
+                  </button>
+                ) : null}
+              </div>
               <p className="font-body-bold text-body-bold text-text-primary">
                 {order.paymentState === "unpaid"
                   ? "Belum dibayar"
                   : (PAYMENT_LABELS[order.paymentMethod ?? ""] ?? "-")}
               </p>
+              <FixPaymentMethodModal
+                order={
+                  showFixMethodModal
+                    ? {
+                        id: order.id,
+                        order_number: order.orderNumber,
+                        payment_method: order.paymentMethod,
+                      }
+                    : null
+                }
+                onClose={() => setShowFixMethodModal(false)}
+                onSuccess={() => router.refresh()}
+              />
             </div>
           </div>
 

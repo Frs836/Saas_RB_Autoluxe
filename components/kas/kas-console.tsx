@@ -60,7 +60,29 @@ type FormState = {
   paymentMethod: string;
 };
 
-type Tab = "kas" | "bayar_nanti";
+type Tab = "kas" | "bayar_nanti" | "setor_owner";
+
+type OwnerDepositRow = {
+  id: string;
+  amount: number;
+  method: string;
+  depositDate: string;
+  notes: string | null;
+  status: "pending" | "confirmed" | "rejected";
+  rejectionReason: string | null;
+  createdAt: string;
+  confirmedAt: string | null;
+  depositorName: string;
+  receiverName: string | null;
+};
+
+type CashBalanceSummary = {
+  cash_in: number;
+  cash_out: number;
+  confirmed_deposits: number;
+  pending_deposits: number;
+  cash_on_hand: number;
+};
 
 const CATEGORIES_OUT = [
   "Perlengkapan Wash",
@@ -77,17 +99,25 @@ const PAYMENT_OPTIONS = [
 ];
 
 export function KasConsole({
+  branchId = null,
   pettyCash,
   handoff,
   canManage,
   branchName,
+  userRole = "",
+  cashBalance = null,
+  ownerDeposits = [],
   unpaidOrders,
   orderPayments = [],
 }: {
+  branchId?: string | null;
   pettyCash: PettyCashRow[];
   handoff: Handoff | null;
   canManage: boolean;
   branchName: string;
+  userRole?: string;
+  cashBalance?: CashBalanceSummary | null;
+  ownerDeposits?: OwnerDepositRow[];
   unpaidOrders?: UnpaidOrder[];
   orderPayments?: OrderPayment[];
 }) {
@@ -118,6 +148,74 @@ export function KasConsole({
   const [payType, setPayType] = useState<'pelunasan' | 'full'>('full');
   const [payLoading, setPayLoading] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+
+  // Setoran Owner state
+  const [depositAmount, setDepositAmount] = useState("");
+  const [depositMethod, setDepositMethod] = useState<"cash" | "bank_transfer">("cash");
+  const [depositNotes, setDepositNotes] = useState("");
+  const [depositFromShift, setDepositFromShift] = useState(true);
+  const [depositBusy, setDepositBusy] = useState(false);
+  const canConfirmDeposit = userRole === "owner" || userRole === "maintainer";
+
+  async function handleSubmitDeposit() {
+    if (!branchId) {
+      setError("Pilih satu cabang terlebih dahulu untuk mengajukan setoran.");
+      return;
+    }
+    const amt = Number(depositAmount.replace(/[^\d]/g, ""));
+    if (!amt || amt <= 0) {
+      setError("Masukkan nominal setoran yang valid.");
+      return;
+    }
+    setDepositBusy(true);
+    setError(null);
+    setSuccess(null);
+    const supabase = createClient();
+    const { error: rpcErr } = await (supabase as any).rpc("submit_owner_cash_deposit", {
+      p_branch_id: branchId,
+      p_amount: amt,
+      p_method: depositMethod,
+      p_notes: depositNotes.trim() || null,
+      p_proof_photo_url: null,
+      p_shift_handoff_id: depositFromShift && handoff?.id ? handoff.id : null,
+    });
+    setDepositBusy(false);
+    if (rpcErr) {
+      setError(rpcErr.message);
+      return;
+    }
+    setDepositAmount("");
+    setDepositNotes("");
+    setSuccess(
+      canConfirmDeposit
+        ? "Setoran ke Owner langsung dicatat & terkonfirmasi."
+        : "Setoran ke Owner berhasil diajukan. Menunggu konfirmasi Owner.",
+    );
+    router.refresh();
+  }
+
+  async function handleDecideDeposit(depositId: string, decision: "confirmed" | "rejected") {
+    let reason: string | null = null;
+    if (decision === "rejected") {
+      reason = window.prompt("Alasan penolakan setoran:", "Nominal tidak sesuai") ?? null;
+      if (reason === null) return;
+    }
+    setDepositBusy(true);
+    setError(null);
+    const supabase = createClient();
+    const { error: rpcErr } = await (supabase as any).rpc("decide_owner_cash_deposit", {
+      p_deposit_id: depositId,
+      p_decision: decision,
+      p_reason: reason,
+    });
+    setDepositBusy(false);
+    if (rpcErr) {
+      setError(rpcErr.message);
+      return;
+    }
+    setSuccess(decision === "confirmed" ? "Setoran kas dikonfirmasi diterima." : "Setoran kas ditolak.");
+    router.refresh();
+  }
 
   const totalOut = useMemo(
     () => pettyCash.reduce((sum, row) => sum + Number(row.amount || 0), 0),
@@ -331,7 +429,184 @@ export function KasConsole({
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("setor_owner")}
+            className={`flex-1 h-10 rounded-lg font-caption text-caption transition-colors ${
+              activeTab === "setor_owner"
+                ? "bg-white text-text-primary shadow-sm"
+                : "text-text-secondary hover:bg-surface-container-low"
+            }`}
+          >
+            <Icon name="account_balance" className="text-[16px] mx-auto" />
+            Setor Owner
+          </button>
         </div>
+
+        {activeTab === "setor_owner" && (
+          <div className="flex flex-col gap-4">
+            {cashBalance ? (
+              <div className="grid grid-cols-3 gap-2">
+                <div className="clay-card p-3">
+                  <p className="font-micro-badge text-micro-badge text-text-muted">Kas Tunai Tersedia</p>
+                  <p className="font-body-bold text-body-bold text-primary tabular-nums mt-0.5">
+                    {formatRupiah(cashBalance.cash_on_hand)}
+                  </p>
+                </div>
+                <div className="clay-card p-3">
+                  <p className="font-micro-badge text-micro-badge text-success-text">Sudah Disetor</p>
+                  <p className="font-body-bold text-body-bold text-success-text tabular-nums mt-0.5">
+                    {formatRupiah(cashBalance.confirmed_deposits)}
+                  </p>
+                </div>
+                <div className="clay-card p-3">
+                  <p className="font-micro-badge text-micro-badge text-warning-text">Menunggu ACC</p>
+                  <p className="font-body-bold text-body-bold text-warning-text tabular-nums mt-0.5">
+                    {formatRupiah(cashBalance.pending_deposits)}
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
+            <section className="clay-card p-4 flex flex-col gap-3">
+              <h3 className="font-headline-2 text-headline-2 text-text-primary">
+                Ajukan Setoran Kas ke Owner
+              </h3>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDepositMethod("cash")}
+                  className={`h-10 rounded-[8px] border font-caption text-caption font-semibold ${
+                    depositMethod === "cash"
+                      ? "bg-primary text-white border-primary"
+                      : "bg-surface text-text-secondary border-border-strong"
+                  }`}
+                >
+                  Setor Tunai Langsung
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDepositMethod("bank_transfer")}
+                  className={`h-10 rounded-[8px] border font-caption text-caption font-semibold ${
+                    depositMethod === "bank_transfer"
+                      ? "bg-primary text-white border-primary"
+                      : "bg-surface text-text-secondary border-border-strong"
+                  }`}
+                >
+                  Transfer Rekening Owner
+                </button>
+              </div>
+              <div className="flex items-center h-11 rounded-[8px] border border-border-strong bg-surface px-3">
+                <span className="font-body-bold text-primary pr-2">Rp</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={depositAmount}
+                  onChange={(e) => setDepositAmount(e.target.value.replace(/\D/g, ""))}
+                  placeholder="Nominal setoran"
+                  className="w-full h-full bg-transparent font-body-bold text-text-primary tabular-nums focus:outline-none"
+                />
+              </div>
+              <input
+                type="text"
+                value={depositNotes}
+                onChange={(e) => setDepositNotes(e.target.value)}
+                placeholder="Catatan setoran (contoh: Setoran kas harian 8 Des)"
+                className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none"
+              />
+              {handoff?.status === "open" && depositMethod === "cash" ? (
+                <label className="flex items-center gap-2 font-caption text-caption text-text-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={depositFromShift}
+                    onChange={(e) => setDepositFromShift(e.target.checked)}
+                    className="w-4 h-4"
+                  />
+                  Ambil dari laci shift aktif (otomatis kurangi ekspektasi kas tutup shift)
+                </label>
+              ) : null}
+              <button
+                type="button"
+                disabled={depositBusy || !branchId}
+                onClick={handleSubmitDeposit}
+                className="h-11 rounded-[8px] primary-gradient text-white font-body-bold text-body-bold flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <Icon name="send" className="text-[18px]" />
+                {depositBusy ? "Mengirim..." : "Catat Setoran ke Owner"}
+              </button>
+            </section>
+
+            <section className="clay-card p-4 flex flex-col gap-2.5">
+              <h3 className="font-headline-2 text-headline-2 text-text-primary">
+                Riwayat Setoran ke Owner
+              </h3>
+              {ownerDeposits.length === 0 ? (
+                <p className="font-caption text-caption text-text-muted py-2">
+                  Belum ada riwayat setoran kas ke Owner.
+                </p>
+              ) : (
+                ownerDeposits.map((dep) => (
+                  <div key={dep.id} className="rounded-xl border border-border-subtle bg-surface-container-low/70 p-3 flex flex-col gap-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="font-body-bold text-body-bold text-text-primary tabular-nums">
+                          {formatRupiah(dep.amount)}
+                        </span>
+                        <span className="font-caption text-caption text-text-muted block">
+                          {dep.method === "cash" ? "Tunai Langsung" : "Transfer Rekening"} • Oleh {dep.depositorName} • {formatTimeWib(dep.createdAt)} WIB
+                        </span>
+                        {dep.notes ? (
+                          <span className="font-caption text-caption text-text-secondary block mt-0.5">
+                            {dep.notes}
+                          </span>
+                        ) : null}
+                        {dep.status === "confirmed" && dep.receiverName ? (
+                          <span className="font-micro-badge text-micro-badge text-success-text block mt-0.5">
+                            Diterima oleh {dep.receiverName}
+                          </span>
+                        ) : null}
+                        {dep.status === "rejected" && dep.rejectionReason ? (
+                          <span className="font-micro-badge text-micro-badge text-danger-text block mt-0.5">
+                            Ditolak: {dep.rejectionReason}
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-[6px] font-micro-badge text-micro-badge shrink-0 ${
+                        dep.status === "confirmed"
+                          ? "bg-success-surface text-success-text"
+                          : dep.status === "rejected"
+                            ? "bg-danger-surface text-danger-text"
+                            : "bg-warning-surface text-warning-text"
+                      }`}>
+                        {dep.status === "confirmed" ? "Diterima" : dep.status === "rejected" ? "Ditolak" : "Menunggu ACC"}
+                      </span>
+                    </div>
+                    {canConfirmDeposit && dep.status === "pending" ? (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={depositBusy}
+                          onClick={() => handleDecideDeposit(dep.id, "confirmed")}
+                          className="flex-1 h-9 rounded-[8px] bg-success-base text-white font-caption text-caption font-semibold"
+                        >
+                          Konfirmasi Terima
+                        </button>
+                        <button
+                          type="button"
+                          disabled={depositBusy}
+                          onClick={() => handleDecideDeposit(dep.id, "rejected")}
+                          className="h-9 px-3 rounded-[8px] bg-danger-surface text-danger-text font-caption text-caption font-semibold"
+                        >
+                          Tolak
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ))
+              )}
+            </section>
+          </div>
+        )}
 
         {activeTab === "kas" && (
           <>

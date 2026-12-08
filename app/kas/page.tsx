@@ -70,6 +70,23 @@ export default async function KasPage() {
         .maybeSingle()
     : { data: null };
 
+  const [{ data: depositsRaw }, { data: balanceData }] = await Promise.all([
+    scopeBranchQuery(
+      (supabase as any)
+        .from("owner_cash_deposits")
+        .select(
+          "id, amount, method, deposit_date, notes, status, rejection_reason, created_at, confirmed_at, depositor:profiles!owner_cash_deposits_deposited_by_fkey(full_name), receiver:profiles!owner_cash_deposits_received_by_fkey(full_name)",
+        ),
+      branchId,
+      "owner_cash_deposits",
+    )
+      .order("created_at", { ascending: false })
+      .limit(40),
+    branchId
+      ? (supabase as any).rpc("get_branch_cash_balance", { p_branch_id: branchId })
+      : Promise.resolve({ data: null }),
+  ]);
+
   return (
     <div className="flex flex-col w-full min-h-screen pb-nav lg:pb-8">
       <SubPageHeader
@@ -82,8 +99,28 @@ export default async function KasPage() {
       />
       <main className="flex-1">
         <KasConsole
+          branchId={branchId}
           branchName={branch?.branch_name ?? "RB AUTOLUXE"}
+          userRole={session.role}
           canManage={true}
+          cashBalance={balanceData ?? null}
+          ownerDeposits={((depositsRaw ?? []) as any[]).map((d) => {
+            const dep = Array.isArray(d.depositor) ? d.depositor[0] : d.depositor;
+            const rec = Array.isArray(d.receiver) ? d.receiver[0] : d.receiver;
+            return {
+              id: d.id as string,
+              amount: Number(d.amount ?? 0),
+              method: d.method as string,
+              depositDate: d.deposit_date as string,
+              notes: d.notes as string | null,
+              status: d.status as "pending" | "confirmed" | "rejected",
+              rejectionReason: d.rejection_reason as string | null,
+              createdAt: d.created_at as string,
+              confirmedAt: d.confirmed_at as string | null,
+              depositorName: dep?.full_name ?? "Staf",
+              receiverName: rec?.full_name ?? null,
+            };
+          })}
           pettyCash={(pettyCash ?? []).map((row) => ({
             id: row.id ?? "",
             createdAt: row.created_at ?? "",

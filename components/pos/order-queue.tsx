@@ -9,6 +9,8 @@ import { PAYMENT_LABELS, whatsappLink } from "@/lib/pos";
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
 import { OrderPaymentModal, type PayableOrder } from "@/components/pos/order-payment-modal";
+import { CancelOrderModal, type CancellableOrder } from "@/components/pos/cancel-order-modal";
+import { FixPaymentMethodModal, type PaymentFixOrder } from "@/components/pos/fix-payment-method-modal";
 import { useSingleFlight } from "@/lib/use-single-flight";
 import { useToast } from "@/components/toast";
 import {
@@ -196,6 +198,8 @@ export function OrderQueue({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [payingOrder, setPayingOrder] = useState<PayableOrder | null>(null);
+  const [cancellingOrder, setCancellingOrder] = useState<CancellableOrder | null>(null);
+  const [fixingPaymentOrder, setFixingPaymentOrder] = useState<PaymentFixOrder | null>(null);
 
   // Modal state
   const [showTeamModal, setShowTeamModal] = useState(false);
@@ -305,18 +309,19 @@ export function OrderQueue({
     router.refresh();
   }
 
-  async function cancel(order: QueueOrder) {
-    const reason =
-      typeof window !== "undefined"
-        ? window.prompt(`Alasan pembatalan order ${order.order_number}:`, "Dibatalkan oleh pelanggan")
-        : null;
-    if (reason === null) return;
-    setBusyId(order.id);
-    setError(null);
-    const result = await cancelOrderAction(order.id, reason.trim() || "Dibatalkan");
-    setBusyId(null);
-    if (!result.ok) { setError(result.message); return; }
-    router.refresh();
+  function cancel(order: QueueOrder) {
+    setCancellingOrder({
+      id: order.id,
+      order_number: order.order_number,
+      license_plate: order.license_plate,
+      vehicle_model: order.vehicle_model,
+      service_package: order.service_package,
+      status: order.status,
+      paid_amount: order.paid_amount,
+      total_price: order.total_price,
+      payment_method: order.payment_method,
+      payment_state: order.payment_state,
+    });
   }
 
   async function openTeamModal(order: QueueOrder) {
@@ -398,6 +403,16 @@ export function OrderQueue({
       <OrderPaymentModal
         order={payingOrder}
         onClose={() => setPayingOrder(null)}
+        onSuccess={() => router.refresh()}
+      />
+      <CancelOrderModal
+        order={cancellingOrder}
+        onClose={() => setCancellingOrder(null)}
+        onSuccess={() => router.refresh()}
+      />
+      <FixPaymentMethodModal
+        order={fixingPaymentOrder}
+        onClose={() => setFixingPaymentOrder(null)}
         onSuccess={() => router.refresh()}
       />
       {/* ── Modal Pilih Tim ── */}
@@ -763,9 +778,26 @@ export function OrderQueue({
                     </span>
                     <div className="flex items-center gap-1.5">
                       {order.payment_method && (
-                        <span className="font-caption text-caption text-text-secondary">
-                          {PAYMENT_LABELS[order.payment_method] ?? order.payment_method}
-                        </span>
+                        <div className="inline-flex items-center gap-1.5">
+                          <span className="font-caption text-caption text-text-secondary">
+                            {PAYMENT_LABELS[order.payment_method] ?? order.payment_method}
+                          </span>
+                          {(canRecordPayment || canManage) && order.status !== "cancelled" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFixingPaymentOrder({
+                                  id: order.id,
+                                  order_number: order.order_number,
+                                  payment_method: order.payment_method,
+                                })
+                              }
+                              className="px-1.5 py-0.5 rounded bg-surface-variant hover:bg-border-subtle text-primary font-micro-badge text-micro-badge"
+                            >
+                              Ubah
+                            </button>
+                          )}
+                        </div>
                       )}
                       {(order.payment_state === "unpaid" || order.payment_state === "partial") && (
                         <span className="px-2 py-0.5 rounded-[6px] bg-warning-surface border border-amber-200 text-warning-text font-micro-badge text-micro-badge">

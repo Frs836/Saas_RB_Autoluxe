@@ -74,18 +74,34 @@ const METHOD_LABEL: Record<string, string> = {
   cash: "Tunai", qris: "QRIS", bank_transfer: "Transfer Bank",
 };
 
-function formatDate(d: Date): string { return d.toISOString().slice(0, 10); }
+function formatDate(d: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
 function fmtDate(s: string): string {
   return new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeZone: "Asia/Jakarta" }).format(new Date(s));
 }
 
+type CashBalanceSummary = {
+  cash_in: number;
+  cash_out: number;
+  confirmed_deposits: number;
+  pending_deposits: number;
+  cash_on_hand: number;
+};
+
 export function CashFlowView({
-  initialReport, branchId, defaultFrom, defaultTo, error: initErr,
+  initialReport, branchId, defaultFrom, defaultTo, cashBalance = null, error: initErr,
 }: {
   initialReport: CashFlowReport | null;
   branchId: string | null;
   defaultFrom: string;
   defaultTo: string;
+  cashBalance?: CashBalanceSummary | null;
   error: string | null;
 }) {
   const [report,  setReport]  = useState<CashFlowReport | null>(initialReport);
@@ -306,6 +322,39 @@ export function CashFlowView({
               <p className="font-micro-badge text-micro-badge text-text-muted">Bahan: {formatRupiah(outflow?.bahan ?? 0)}</p>
             </div>
           </div>
+
+          {cashBalance ? (
+            <div className="clay-card p-4 flex flex-col gap-2.5 border border-brand-200/70">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-headline-2 text-headline-2 text-text-primary">
+                  Mutasi Setoran Kas ke Owner
+                </h3>
+                <span className="font-micro-badge text-micro-badge px-2 py-0.5 rounded bg-brand-50 text-primary">
+                  Tunai Cabang
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-xl bg-surface-container-low p-2.5">
+                  <p className="font-micro-badge text-micro-badge text-text-muted">Kas Tunai di Tangan</p>
+                  <p className="font-body-bold text-body-bold text-primary tabular-nums mt-0.5">
+                    {formatRupiah(cashBalance.cash_on_hand)}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-success-surface p-2.5">
+                  <p className="font-micro-badge text-micro-badge text-success-text">Sudah Disetor</p>
+                  <p className="font-body-bold text-body-bold text-success-text tabular-nums mt-0.5">
+                    {formatRupiah(cashBalance.confirmed_deposits)}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-warning-surface p-2.5">
+                  <p className="font-micro-badge text-micro-badge text-warning-text">Menunggu ACC</p>
+                  <p className="font-body-bold text-body-bold text-warning-text tabular-nums mt-0.5">
+                    {formatRupiah(cashBalance.pending_deposits)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           {/* Rincian outflow */}
           <div className="clay-card p-4 flex flex-col gap-3">

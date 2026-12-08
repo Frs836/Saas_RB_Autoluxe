@@ -1241,7 +1241,7 @@ export function PosConsole({
               )}
               {teamOptions.some((m) => m.busy) ? (
                 <p className="font-caption text-caption text-text-muted">
-                  Teknisi bertanda sibuk sedang mengerjakan unit lain dan bisa dipilih kembali setelah unit selesai.
+                  Teknisi bertanda sibuk sedang mengerjakan unit lain (atau menunggu Cek QC) dan otomatis bebas kembali begitu unit berstatus Siap Diambil / Selesai.
                 </p>
               ) : null}
               {selectedTeam.length > 0 ? (

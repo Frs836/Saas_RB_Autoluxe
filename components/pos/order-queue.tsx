@@ -133,6 +133,43 @@ function initials(name: string | null) {
   return name.split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
 }
 
+function wibDateKey(iso: string | Date): string {
+  const d = typeof iso === "string" ? new Date(iso) : iso;
+  if (Number.isNaN(d.getTime())) return "0000-00-00";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
+
+function addDaysToKey(dateKey: string, delta: number): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  dt.setUTCDate(dt.getUTCDate() + delta);
+  return dt.toISOString().slice(0, 10);
+}
+
+function formatDayHeaderWib(dateKey: string): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  if (!y || !m || !d) return dateKey;
+  const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  const weekday = new Intl.DateTimeFormat("id-ID", {
+    weekday: "short",
+    timeZone: "Asia/Jakarta",
+  })
+    .format(dt)
+    .toUpperCase();
+  const month = new Intl.DateTimeFormat("id-ID", {
+    month: "short",
+    timeZone: "Asia/Jakarta",
+  })
+    .format(dt)
+    .toUpperCase();
+  return `${weekday}, ${d} ${month} ${y}`;
+}
+
 export function OrderQueue({
   orders: initialOrders,
   canManage,
@@ -150,6 +187,8 @@ export function OrderQueue({
 
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [datePreset, setDatePreset] = useState<"all" | "today" | "yesterday" | "custom">("all");
+  const [customDate, setCustomDate] = useState(() => wibDateKey(new Date()));
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -173,10 +212,24 @@ export function OrderQueue({
 
   const query = search.trim().toLowerCase();
   const isStaff = role === "karyawan";
+  const todayKey = wibDateKey(new Date());
+  const yesterdayKey = addDaysToKey(todayKey, -1);
+
+  const dateScopedOrders = useMemo(() => {
+    if (datePreset === "all") return initialOrders;
+    const targetKey =
+      datePreset === "today"
+        ? todayKey
+        : datePreset === "yesterday"
+          ? yesterdayKey
+          : customDate;
+    if (!targetKey) return initialOrders;
+    return initialOrders.filter((order) => wibDateKey(order.created_at) === targetKey);
+  }, [initialOrders, datePreset, todayKey, yesterdayKey, customDate]);
 
   const filtered = useMemo(
     () =>
-      initialOrders
+      dateScopedOrders
         .filter((order) => {
           const matchFilter =
             filter === "all"                  ? order.status !== "cancelled"
@@ -191,21 +244,46 @@ export function OrderQueue({
           return matchFilter && matchQuery;
         })
         .sort((a, b) => {
+          const da = wibDateKey(a.created_at);
+          const db = wibDateKey(b.created_at);
+          if (da !== db) return db.localeCompare(da);
           const pa = STATUS_PRIORITY[a.status] ?? 99;
           const pb = STATUS_PRIORITY[b.status] ?? 99;
           if (pa !== pb) return pa - pb;
-          return (a.order_number ?? "").localeCompare(b.order_number ?? "");
+          return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
         }),
-    [initialOrders, filter, query, isStaff],
+    [dateScopedOrders, filter, query, isStaff],
   );
 
+  const groupedByDay = useMemo(() => {
+    const groups: { dateKey: string; label: string; badge: string | null; orders: QueueOrder[] }[] = [];
+    const byKey = new Map<string, QueueOrder[]>();
+    for (const order of filtered) {
+      const k = wibDateKey(order.created_at);
+      const arr = byKey.get(k);
+      if (arr) arr.push(order);
+      else byKey.set(k, [order]);
+    }
+    for (const [dateKey, orders] of byKey.entries()) {
+      const badge =
+        dateKey === todayKey ? "Hari Ini" : dateKey === yesterdayKey ? "Kemarin" : null;
+      groups.push({
+        dateKey,
+        label: formatDayHeaderWib(dateKey),
+        badge,
+        orders,
+      });
+    }
+    return groups;
+  }, [filtered, todayKey, yesterdayKey]);
+
   const counts = useMemo(() => ({
-    queued:               initialOrders.filter((o) => o.status === "queued").length,
-    in_progress:          initialOrders.filter((o) => o.status === "in_progress").length,
-    qc_review:            initialOrders.filter((o) => o.status === "qc_review").length,
-    menunggu_pembayaran:  initialOrders.filter((o) => o.status === "menunggu_pembayaran").length,
-    selesai:              initialOrders.filter((o) => STATUS_SELESAI.has(o.status)).length,
-  }), [initialOrders]);
+    queued:               dateScopedOrders.filter((o) => o.status === "queued").length,
+    in_progress:          dateScopedOrders.filter((o) => o.status === "in_progress").length,
+    qc_review:            dateScopedOrders.filter((o) => o.status === "qc_review").length,
+    menunggu_pembayaran:  dateScopedOrders.filter((o) => o.status === "menunggu_pembayaran").length,
+    selesai:              dateScopedOrders.filter((o) => STATUS_SELESAI.has(o.status)).length,
+  }), [dateScopedOrders]);
 
   async function transition(order: QueueOrder, status: string) {
     setBusyId(order.id);
@@ -448,6 +526,45 @@ export function OrderQueue({
           />
         </div>
 
+        {/* filter tanggal (per hari) */}
+        <div className="flex items-center gap-2 flex-wrap">
+          {[
+            { key: "all" as const, label: "Semua Tanggal" },
+            { key: "today" as const, label: "Hari Ini" },
+            { key: "yesterday" as const, label: "Kemarin" },
+          ].map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => setDatePreset(opt.key)}
+              className={`px-3 h-9 rounded-[8px] border font-caption text-caption transition-colors duration-150 ${
+                datePreset === opt.key
+                  ? "bg-brand-50 text-primary border-brand-300 font-semibold"
+                  : "bg-surface text-text-secondary border-border-subtle hover:bg-surface-variant"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+          <div className="flex items-center gap-1.5 ml-auto">
+            <Icon name="calendar_today" className="text-[16px] text-text-muted" />
+            <input
+              type="date"
+              value={datePreset === "custom" ? customDate : ""}
+              onChange={(e) => {
+                if (e.target.value) {
+                  setCustomDate(e.target.value);
+                  setDatePreset("custom");
+                } else {
+                  setDatePreset("all");
+                }
+              }}
+              aria-label="Filter tanggal order"
+              className="h-9 px-2.5 rounded-[8px] border border-border-subtle bg-surface font-caption text-caption text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            />
+          </div>
+        </div>
+
         {/* filter tabs */}
         <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-gutter px-gutter">
           {FILTERS.map((item) => (
@@ -481,19 +598,42 @@ export function OrderQueue({
             <p className="font-body text-body text-text-secondary">
               Tidak ada order pada filter ini.
             </p>
-            {filter !== "all" && (
+            {(filter !== "all" || datePreset !== "all" || query !== "") && (
               <button
                 type="button"
-                onClick={() => setFilter("all")}
+                onClick={() => {
+                  setFilter("all");
+                  setDatePreset("all");
+                  setSearch("");
+                }}
                 className="min-h-[44px] px-4 rounded-[8px] border border-border-strong bg-surface hover:bg-surface-variant font-caption text-caption text-text-primary transition-colors duration-150"
               >
-                Lihat Semua Order
+                Reset Filter &amp; Lihat Semua
               </button>
             )}
           </div>
         ) : (
-          <div className="flex flex-col gap-3 lg:gap-4">
-            {filtered.map((order) => {
+          <div className="flex flex-col gap-4 lg:gap-5">
+            {groupedByDay.map((group) => (
+              <div key={group.dateKey} className="flex flex-col gap-3 lg:gap-4">
+                {/* Pembatas tanggal ala Moka POS */}
+                <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] bg-surface-container border border-border-subtle">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-caption text-caption font-bold tracking-wide text-text-secondary uppercase">
+                      {group.label}
+                    </span>
+                    {group.badge ? (
+                      <span className="px-2 py-0.5 rounded-full bg-brand-50 text-primary border border-brand-200 font-micro-badge text-micro-badge">
+                        {group.badge}
+                      </span>
+                    ) : null}
+                  </div>
+                  <span className="font-micro-badge text-micro-badge text-text-muted shrink-0">
+                    {group.orders.length} order
+                  </span>
+                </div>
+
+                {group.orders.map((order) => {
               const meta     = STATUS_META[order.status] ?? STATUS_META.queued;
               const actions  = actionsFor(order.status, order.service_package);
               const busy     = busyId === order.id;
@@ -509,14 +649,19 @@ export function OrderQueue({
 
               return (
                 <div key={order.id} className="clay-card rounded-[10px] p-4 lg:p-5 flex flex-col gap-3">
-                  {/* header: order number + status badge */}
+                  {/* header: order number + jam masuk + status badge */}
                   <div className="flex items-center justify-between gap-2">
-                    <Link
-                      href={`/pos/orders/${order.id}`}
-                      className="font-caption text-caption font-mono text-primary font-semibold inline-flex items-center min-h-[44px] self-start -my-2.5 hover:underline"
-                    >
-                      {order.order_number}
-                    </Link>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Link
+                        href={`/pos/orders/${order.id}`}
+                        className="font-caption text-caption font-mono text-primary font-semibold inline-flex items-center min-h-[44px] self-start -my-2.5 hover:underline"
+                      >
+                        {order.order_number}
+                      </Link>
+                      <span className="font-micro-badge text-micro-badge text-text-muted tabular-nums shrink-0">
+                        • {formatTimeWib(order.created_at)} WIB
+                      </span>
+                    </div>
                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-caption text-caption ${meta.cls}`}>
                       <Icon name={meta.icon} className="text-[14px]" />
                       {meta.label}
@@ -711,6 +856,8 @@ export function OrderQueue({
                 </div>
               );
             })}
+              </div>
+            ))}
           </div>
         )}
       </div>

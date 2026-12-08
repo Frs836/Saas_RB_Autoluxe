@@ -5,16 +5,18 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState, type ChangeEvent } from "react";
 import { createPosOrder } from "@/app/actions/pos";
 import { createClient } from "@/lib/supabase/client";
-import { formatRupiah } from "@/lib/format";
+import { formatRupiah, formatTimeWib } from "@/lib/format";
 import { ThermalPrintButton } from "@/components/pos/thermal-print-button";
+import { OrderPaymentModal, type PayableOrder } from "@/components/pos/order-payment-modal";
+import { Modal } from "@/components/ui/modal";
 import type { ThermalReceipt } from "@/lib/thermal";
 import {
   CATEGORY_ICONS,
   CATEGORY_LABELS,
   MOBIL_SIZES,
+  MOTOR_SIZES,
   PAYMENT_ICONS,
   PAYMENT_LABELS,
-  VEHICLE_TYPES,
   buildReceiptText,
   isAvailableForSize,
   isValidWaNumber,
@@ -24,7 +26,6 @@ import {
   whatsappLink,
   type PosService,
   type VehicleSize,
-  type VehicleType,
 } from "@/lib/pos";
 import type { Role } from "@/lib/rbac";
 import { Icon } from "@/components/ui/icon";
@@ -35,6 +36,7 @@ type CartLine = {
   serviceId: string;
   vehicleSize: VehicleSize;
   qty: number;
+  unitNote?: string;
   customPrice?: number;
   discountNote?: string;
 };
@@ -50,8 +52,18 @@ const ALL_VEHICLE_SIZES: VehicleSize[] = [
   "Motor XL",
 ];
 
-function makeLineKey(serviceId: string, vehicleSize: VehicleSize): string {
-  return `${serviceId}::${vehicleSize}`;
+function makeLineKey(serviceId: string, vehicleSize: VehicleSize, unitNote?: string): string {
+  const cleanNote = (unitNote ?? "").trim().toLowerCase();
+  return cleanNote ? `${serviceId}::${vehicleSize}::${cleanNote}` : `${serviceId}::${vehicleSize}`;
+}
+
+function priceRangeLabel(service: PosService): string {
+  const prices = ALL_VEHICLE_SIZES.map((sz) => priceForSize(service, sz)).filter((p) => p > 0);
+  if (prices.length === 0) return "Rp 0";
+  const min = Math.min(...prices);
+  const max = Math.max(...prices);
+  if (min === max) return formatRupiah(min);
+  return `Mulai ${formatRupiah(min)}`;
 }
 
 type CustomCartLine = {
@@ -73,9 +85,15 @@ type FieldProblem = { field: string; message: string };
 
 type PaymentState = "paid" | "unpaid" | "dp";
 
+export type UnpaidOrderRow = PayableOrder & {
+  status: string;
+  created_at: string;
+};
+
 type Props = {
   services: PosService[];
   teamOptions: TeamOption[];
+  unpaidOrders?: UnpaidOrderRow[];
   branchName: string;
   /** Nomor WA untuk saran & keluhan di struk thermal, format "628xxx". */
   complaintWa?: string | null;
@@ -101,6 +119,7 @@ type OrderResult = {
 export function PosConsole({
   services,
   teamOptions,
+  unpaidOrders = [],
   branchName,
   complaintWa,
   canCreate,
@@ -111,13 +130,18 @@ export function PosConsole({
 }: Props) {
   const isEmployee = role === "karyawan";
   const router = useRouter();
+  const [posTab, setPosTab] = useState<"order" | "unpaid">("order");
+  const [unpaidSearch, setUnpaidSearch] = useState("");
+  const [payingOrder, setPayingOrder] = useState<PayableOrder | null>(null);
   const [step, setStep] = useState<"catalog" | "checkout" | "done">("catalog");
-  const [vehicleType, setVehicleType] = useState<VehicleType>("mobil");
-  const [size, setSize] = useState<VehicleSize>("M");
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState<string>("all");
-  const [cardSizeMap, setCardSizeMap] = useState<Record<string, VehicleSize>>({});
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [variantService, setVariantService] = useState<PosService | null>(null);
+  const [variantSize, setVariantSize] = useState<VehicleSize>("M");
+  const [variantQty, setVariantQty] = useState(1);
+  const [variantNote, setVariantNote] = useState("");
+  const [showVehicleDetails, setShowVehicleDetails] = useState(false);
   const [customCart, setCustomCart] = useState<CustomCartLine[]>([]);
   const [showCustomForm, setShowCustomForm] = useState(false);
   const [customName, setCustomName] = useState("");
@@ -141,11 +165,6 @@ export function PosConsole({
   const [fieldError, setFieldError] = useState<FieldProblem | null>(null);
   const [result, setResult] = useState<OrderResult | null>(null);
 
-  // Ukuran motor memakai label sendiri di database (Motor S sampai Motor XL),
-  // jadi huruf ukuran yang dipilih diterjemahkan ke label motor tersebut.
-  const effSize: VehicleSize =
-    vehicleType === "motor" ? (`Motor ${size}` as VehicleSize) : size;
-
   const serviceById = useMemo(
     () => new Map(services.map((s) => [s.id, s])),
     [services],
@@ -165,6 +184,7 @@ export function PosConsole({
           serviceId: line.serviceId,
           vehicleSize: line.vehicleSize,
           qty: line.qty,
+          unitNote: line.unitNote,
           service,
           price,
           catalogPrice,
@@ -174,6 +194,20 @@ export function PosConsole({
       }),
     [cart, serviceById],
   );
+
+  const hasCoatingInCart = resolved.some((l) => l.service.category === "coating");
+  const filteredUnpaid = useMemo(() => {
+    const q = unpaidSearch.trim().toLowerCase();
+    if (!q) return unpaidOrders;
+    return unpaidOrders.filter(
+      (o) =>
+        (o.order_number ?? "").toLowerCase().includes(q) ||
+        (o.license_plate ?? "").toLowerCase().includes(q) ||
+        (o.vehicle_model ?? "").toLowerCase().includes(q) ||
+        (o.customer_name ?? "").toLowerCase().includes(q) ||
+        (o.service_package ?? "").toLowerCase().includes(q),
+    );
+  }, [unpaidOrders, unpaidSearch]);
 
   const servicesTotal = resolved.reduce((sum, line) => sum + line.price * line.qty, 0);
   const customTotal = customCart.reduce((sum, line) => sum + line.price * line.qty, 0);
@@ -188,8 +222,11 @@ export function PosConsole({
   const dpAmountNum = paymentState === "dp" ? Number(dpAmount.replace(/\D/g, "")) : 0;
 
   const availableServices = useMemo(
-    () => services.filter((s) => isAvailableForSize(s, effSize)),
-    [services, effSize],
+    () =>
+      services.filter((s) =>
+        ALL_VEHICLE_SIZES.some((sz) => isAvailableForSize(s, sz)),
+      ),
+    [services],
   );
   const mainServices = availableServices.filter((s) => !s.is_addon);
   const addonServices = availableServices.filter((s) => s.is_addon);
@@ -204,40 +241,47 @@ export function PosConsole({
     (s) => query === "" || s.name.toLowerCase().includes(query),
   );
 
-  function resolveCardSize(service: PosService): VehicleSize {
-    const picked = cardSizeMap[service.id];
-    if (picked && isAvailableForSize(service, picked)) return picked;
-    if (isAvailableForSize(service, effSize)) return effSize;
-    return ALL_VEHICLE_SIZES.find((sz) => isAvailableForSize(service, sz)) ?? effSize;
+  function totalQtyForService(serviceId: string): number {
+    return cart
+      .filter((l) => l.serviceId === serviceId)
+      .reduce((sum, l) => sum + l.qty, 0);
   }
 
-  function qtyInCart(id: string, vs: VehicleSize) {
-    const key = makeLineKey(id, vs);
-    return cart.find((l) => l.lineKey === key)?.qty ?? 0;
-  }
-
-  function addToCart(id: string, vs: VehicleSize) {
-    const key = makeLineKey(id, vs);
+  function addToCart(id: string, vs: VehicleSize, qtyToAdd = 1, unitNote?: string) {
+    const cleanNote = unitNote?.trim() || undefined;
+    const key = makeLineKey(id, vs, cleanNote);
     setCart((prev) => {
       const existing = prev.find((l) => l.lineKey === key);
       if (existing) {
         return prev.map((l) =>
-          l.lineKey === key ? { ...l, qty: l.qty + 1 } : l,
+          l.lineKey === key ? { ...l, qty: l.qty + qtyToAdd } : l,
         );
       }
-      return [...prev, { lineKey: key, serviceId: id, vehicleSize: vs, qty: 1 }];
+      return [...prev, { lineKey: key, serviceId: id, vehicleSize: vs, qty: qtyToAdd, unitNote: cleanNote }];
     });
   }
 
-  function changeQty(id: string, vs: VehicleSize, delta: number) {
-    const key = makeLineKey(id, vs);
+  function changeLineQty(lineKey: string, delta: number) {
     setCart((prev) =>
       prev
         .map((l) =>
-          l.lineKey === key ? { ...l, qty: Math.max(0, l.qty + delta) } : l,
+          l.lineKey === lineKey ? { ...l, qty: Math.max(0, l.qty + delta) } : l,
         )
         .filter((l) => l.qty > 0),
     );
+  }
+
+  function handleServiceCardClick(service: PosService) {
+    const validSizes = ALL_VEHICLE_SIZES.filter((sz) => isAvailableForSize(service, sz));
+    if (validSizes.length === 0) return;
+    if (validSizes.length === 1) {
+      addToCart(service.id, validSizes[0], 1);
+      return;
+    }
+    setVariantService(service);
+    setVariantSize(validSizes[0]);
+    setVariantQty(1);
+    setVariantNote("");
   }
 
   function toggleMember(id: string) {
@@ -308,11 +352,7 @@ export function PosConsole({
       };
     if (resolved.length === 0 && customCart.length === 0)
       return { field: "cart", message: "Belum ada layanan atau produk yang dipilih." };
-    if (licensePlate.trim() === "")
-      return { field: "licensePlate", message: "Nomor plat kendaraan wajib diisi." };
-    if (vehicleModel.trim() === "")
-      return { field: "vehicleModel", message: "Model kendaraan wajib diisi." };
-    // customerName & customerPhone opsional (hanya admin/owner/maintainer yang lihat)
+    // Plat & model kendaraan opsional untuk order cuci / multi-unit
     if (customerPhone.trim() !== "" && !isValidWaNumber(customerPhone))
       return {
         field: "customerPhone",
@@ -381,6 +421,7 @@ export function PosConsole({
           price: line.price,
           qty: line.qty,
           vehicle_size: line.vehicleSize,
+          ...(line.unitNote ? { note: line.unitNote } : {}),
           ...(line.customPrice !== undefined ? { custom_price: line.customPrice } : {}),
           ...(line.discountNote ? { discount_note: line.discountNote } : {}),
         })),
@@ -393,7 +434,7 @@ export function PosConsole({
           ...(c.note ? { note: c.note } : {}),
         })),
       ];
-      const primaryOrderSize = resolved[0]?.vehicleSize ?? effSize;
+      const primaryOrderSize: VehicleSize = resolved[0]?.vehicleSize ?? "M";
       const mainNames = resolved
         .filter((l) => !l.service.is_addon)
         .map((l) => l.service.name);
@@ -459,16 +500,19 @@ export function PosConsole({
         paymentState === "dp" ? "dp"
         : (order.payment_state as PaymentState | null) ?? effectivePaymentState;
 
+      const displayModel = vehicleModel.trim() || (resolved.length > 1 ? "Multi-Unit" : "Kendaraan");
+      const displayPlate = licensePlate.trim().toUpperCase() || "-";
+
       const receipt = buildReceiptText({
         orderNumber: order.order_number as string,
         branchName,
-        vehicleModel: vehicleModel.trim(),
-        licensePlate: licensePlate.trim().toUpperCase(),
-        size: sizeLabel(effSize),
+        vehicleModel: displayModel,
+        licensePlate: displayPlate,
+        size: sizeLabel(primaryOrderSize),
         customerName: customerName.trim(),
         items: [
           ...resolved.map((l) => ({
-            name: l.service.name,
+            name: `${l.service.name} (${l.vehicleSize})${l.unitNote ? ` - ${l.unitNote}` : ""}`,
             qty: l.qty,
             price: l.price,
           })),
@@ -494,12 +538,12 @@ export function PosConsole({
         thermal: {
           branchName,
           orderNumber: order.order_number as string,
-          vehicleModel: vehicleModel.trim(),
-          licensePlate: licensePlate.trim().toUpperCase(),
+          vehicleModel: displayModel,
+          licensePlate: displayPlate,
           customerName: customerName.trim(),
           items: [
             ...resolved.map((l) => ({
-              name: l.service.name,
+              name: `${l.service.name} (${l.vehicleSize})`,
               quantity: l.qty,
               total: l.price * l.qty,
             })),
@@ -622,8 +666,8 @@ export function PosConsole({
               <div className="mt-3 p-3 rounded-xl bg-warning-surface text-warning-text font-caption text-caption flex items-start gap-2">
                 <Icon name="hourglass_empty" className="text-[18px] shrink-0" />
                 <span>
-                  Tagihan belum lunas. Selesaikan pembayaran via menu{" "}
-                  <b>Kas &rsaquo; Bayar Nanti</b>.
+                  Tagihan belum lunas. Pelunasan bisa langsung dilakukan di tab{" "}
+                  <b>Tagihan POS</b> atau di kartu <b>Antrean Order</b>.
                 </span>
               </div>
             ) : null}
@@ -699,8 +743,153 @@ export function PosConsole({
    * awal di atas, jadi tidak masuk ke sini.
    */
   return (
+    <>
+    <OrderPaymentModal
+      order={payingOrder}
+      onClose={() => setPayingOrder(null)}
+      onSuccess={() => router.refresh()}
+    />
+
+    {variantService ? (
+      <Modal
+        open={true}
+        onClose={() => setVariantService(null)}
+        title={`Pilih Ukuran — ${variantService.name}`}
+      >
+        <div className="p-4 flex flex-col gap-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="font-caption text-caption text-text-muted">
+                {CATEGORY_LABELS[variantService.category] ?? variantService.category}
+              </span>
+              <h3 className="font-headline-2 text-headline-2 text-text-primary">
+                {variantService.name}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVariantService(null)}
+              aria-label="Tutup"
+              className="w-9 h-9 rounded-xl bg-surface-container-low text-text-secondary flex items-center justify-center shrink-0"
+            >
+              <Icon name="close" className="text-[18px]" />
+            </button>
+          </div>
+
+          {MOBIL_SIZES.some((sz) => isAvailableForSize(variantService, sz)) ? (
+            <div className="flex flex-col gap-2">
+              <span className="font-caption text-caption font-semibold text-text-secondary flex items-center gap-1.5">
+                <Icon name="directions_car" className="text-[16px] text-primary" />
+                Mobil
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                {MOBIL_SIZES.filter((sz) => isAvailableForSize(variantService, sz)).map((sz) => {
+                  const active = variantSize === sz;
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setVariantSize(sz)}
+                      className={`p-3 rounded-[8px] border flex items-center justify-between transition-colors ${
+                        active
+                          ? "bg-primary text-white border-primary"
+                          : "bg-surface text-text-primary border-border-strong hover:bg-surface-variant"
+                      }`}
+                    >
+                      <span className="font-body-bold text-body-bold">Size {sz}</span>
+                      <span className={`font-caption text-caption tabular-nums ${active ? "text-white/90" : "text-primary font-semibold"}`}>
+                        {formatRupiah(priceForSize(variantService, sz))}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {MOTOR_SIZES.some((sz) => isAvailableForSize(variantService, sz)) ? (
+            <div className="flex flex-col gap-2">
+              <span className="font-caption text-caption font-semibold text-text-secondary flex items-center gap-1.5">
+                <Icon name="two_wheeler" className="text-[16px] text-primary" />
+                Motor
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                {MOTOR_SIZES.filter((sz) => isAvailableForSize(variantService, sz)).map((sz) => {
+                  const active = variantSize === sz;
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setVariantSize(sz)}
+                      className={`p-3 rounded-[8px] border flex items-center justify-between transition-colors ${
+                        active
+                          ? "bg-primary text-white border-primary"
+                          : "bg-surface text-text-primary border-border-strong hover:bg-surface-variant"
+                      }`}
+                    >
+                      <span className="font-body-bold text-body-bold">{sz}</span>
+                      <span className={`font-caption text-caption tabular-nums ${active ? "text-white/90" : "text-primary font-semibold"}`}>
+                        {formatRupiah(priceForSize(variantService, sz))}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-3 gap-2 items-end">
+            <div className="flex flex-col gap-1">
+              <span className="font-caption text-caption text-text-secondary">Jumlah Unit</span>
+              <div className="flex items-center justify-between h-11 rounded-[8px] border border-border-strong bg-surface px-1">
+                <button
+                  type="button"
+                  onClick={() => setVariantQty((q) => Math.max(1, q - 1))}
+                  className="w-8 h-8 rounded bg-surface-variant flex items-center justify-center"
+                >
+                  <Icon name="remove" className="text-[16px]" />
+                </button>
+                <span className="font-body-bold tabular-nums">{variantQty}</span>
+                <button
+                  type="button"
+                  onClick={() => setVariantQty((q) => q + 1)}
+                  className="w-8 h-8 rounded bg-primary text-white flex items-center justify-center"
+                >
+                  <Icon name="add" className="text-[16px]" />
+                </button>
+              </div>
+            </div>
+            <label className="col-span-2 flex flex-col gap-1">
+              <span className="font-caption text-caption text-text-secondary">
+                Plat / Catatan Unit (Opsional)
+              </span>
+              <input
+                type="text"
+                value={variantNote}
+                onChange={(e) => setVariantNote(e.target.value)}
+                placeholder="Contoh: B 1234 XY / NMAX Hitam"
+                className="h-11 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              />
+            </label>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              addToCart(variantService.id, variantSize, variantQty, variantNote);
+              setVariantService(null);
+            }}
+            className="h-12 rounded-[8px] primary-gradient text-white font-body-bold text-body-bold flex items-center justify-center gap-2"
+          >
+            <Icon name="add_shopping_cart" className="text-[20px]" />
+            Tambah {variantQty}x ({formatRupiah(priceForSize(variantService, variantSize) * variantQty)})
+          </button>
+        </div>
+      </Modal>
+    ) : null}
+
     <div className="md:grid md:grid-cols-3 md:min-h-screen md:gap-0">
-      {/* ── Catalog section (2/3 kiri di tablet landscape & desktop) ── */}
+      {/* ── Catalog / Tagihan section (2/3 kiri di tablet landscape & desktop) ── */}
       <div
         className={`${step === "catalog" ? "block" : "hidden"} md:block md:col-span-2 md:overflow-y-auto md:max-h-screen`}
       >
@@ -722,20 +911,53 @@ export function PosConsole({
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-headline-2 text-headline-2 text-text-primary leading-tight">
-                    Katalog Layanan
+                    POS Kasir
                   </span>
                   <span className="font-caption text-caption text-text-muted truncate">
                     {branchName}
                   </span>
                 </div>
               </div>
-              <Link
-                href="/pos/orders"
-                aria-label="Antrean order"
-                className="w-11 h-11 rounded-[8px] bg-surface-variant hover:bg-border-subtle flex items-center justify-center text-text-primary transition-colors duration-150"
-              >
-                <Icon name="list_alt" className="text-[22px]" />
-              </Link>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center bg-surface-container-low rounded-[8px] p-1 border border-border-subtle">
+                  <button
+                    type="button"
+                    onClick={() => setPosTab("order")}
+                    className={`px-3 h-9 rounded-[6px] font-caption text-caption font-semibold transition-colors ${
+                      posTab === "order"
+                        ? "bg-primary text-white"
+                        : "text-text-secondary hover:text-text-primary"
+                    }`}
+                  >
+                    Buat Order
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPosTab("unpaid")}
+                    className={`px-3 h-9 rounded-[6px] font-caption text-caption font-semibold flex items-center gap-1.5 transition-colors ${
+                      posTab === "unpaid"
+                        ? "bg-primary text-white"
+                        : "text-text-secondary hover:text-text-primary"
+                    }`}
+                  >
+                    Tagihan
+                    {unpaidOrders.length > 0 ? (
+                      <span className={`px-1.5 py-0.5 rounded-full text-[10px] tabular-nums ${
+                        posTab === "unpaid" ? "bg-white/20 text-white" : "bg-warning-surface text-warning-text"
+                      }`}>
+                        {unpaidOrders.length}
+                      </span>
+                    ) : null}
+                  </button>
+                </div>
+                <Link
+                  href="/pos/orders"
+                  aria-label="Antrean order"
+                  className="w-11 h-11 rounded-[8px] bg-surface-variant hover:bg-border-subtle flex items-center justify-center text-text-primary transition-colors duration-150"
+                >
+                  <Icon name="list_alt" className="text-[22px]" />
+                </Link>
+              </div>
             </div>
           </div>
 
@@ -764,46 +986,75 @@ export function PosConsole({
                 )}
               </div>
             )}
-            <div className="flex gap-2">
-              {VEHICLE_TYPES.map((type) => {
-                const active = vehicleType === type.value;
-                return (
-                  <button
-                    key={type.value}
-                    type="button"
-                    onClick={() => setVehicleType(type.value)}
-                    className={`flex-1 min-h-[44px] py-2.5 rounded-[8px] border flex items-center justify-center gap-2 font-body-bold text-body-bold transition-colors duration-150 ${
-                      active
-                        ? "bg-primary text-white border-primary"
-                        : "bg-surface text-text-secondary border-border-strong hover:bg-surface-variant"
-                    }`}
-                  >
-                    <Icon name={type.icon} className="text-[20px]" />
-                    {type.label}
-                  </button>
-                );
-              })}
-            </div>
 
-            <div className="flex gap-2">
-              {MOBIL_SIZES.map((option) => {
-                const active = size === option;
-                return (
-                  <button
-                    key={option}
-                    type="button"
-                    onClick={() => setSize(option)}
-                    className={`flex-1 min-h-[44px] rounded-[8px] border font-body-bold text-body-bold flex items-center justify-center transition-colors duration-150 ${
-                      active
-                        ? "bg-primary text-white border-primary"
-                        : "bg-surface text-text-secondary border-border-strong hover:bg-surface-variant"
-                    }`}
-                  >
-                    {vehicleType === "motor" ? `Motor ${option}` : option}
-                  </button>
-                );
-              })}
-            </div>
+            {posTab === "unpaid" ? (
+              <div className="flex flex-col gap-3">
+                <div className="relative">
+                  <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-[20px]" />
+                  <input
+                    value={unpaidSearch}
+                    onChange={(e) => setUnpaidSearch(e.target.value)}
+                    placeholder="Cari no. order, plat, nama pelanggan, atau layanan..."
+                    className="w-full h-11 pl-10 pr-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary placeholder:text-text-muted outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  />
+                </div>
+                {filteredUnpaid.length === 0 ? (
+                  <div className="clay-card rounded-[10px] p-8 flex flex-col items-center text-center gap-2">
+                    <Icon name="check_circle" className="text-[38px] text-success-base" />
+                    <p className="font-body-bold text-body-bold text-text-primary">
+                      Semua Tagihan Sudah Lunas
+                    </p>
+                    <p className="font-caption text-caption text-text-muted">
+                      Order dengan status Bayar Nanti atau DP akan muncul di sini untuk pelunasan cepat.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {filteredUnpaid.map((o) => {
+                      const remaining = Math.max(0, o.total_price - (o.paid_amount ?? 0));
+                      return (
+                        <div key={o.id} className="clay-card rounded-[10px] p-4 flex items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Link
+                                href={`/pos/orders/${o.id}`}
+                                className="font-caption text-caption font-mono text-primary font-semibold hover:underline"
+                              >
+                                {o.order_number}
+                              </Link>
+                              <span className="font-micro-badge text-micro-badge text-text-muted tabular-nums">
+                                • {formatTimeWib(o.created_at)} WIB
+                              </span>
+                              <span className="px-2 py-0.5 rounded bg-warning-surface text-warning-text font-micro-badge text-micro-badge">
+                                {o.payment_state === "partial" ? "DP / Cicil" : "Bayar Nanti"}
+                              </span>
+                            </div>
+                            <p className="font-body-bold text-body-bold text-text-primary truncate mt-0.5">
+                              {o.service_package || o.vehicle_model || "Order POS"}
+                              {o.license_plate ? ` • ${o.license_plate}` : ""}
+                            </p>
+                            <p className="font-caption text-caption text-text-muted">
+                              {o.customer_name || "Pelanggan"} • Total {formatRupiah(o.total_price)}
+                              {(o.paid_amount ?? 0) > 0 ? ` (DP ${formatRupiah(o.paid_amount ?? 0)})` : ""}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!hasOpenShift}
+                            onClick={() => setPayingOrder(o)}
+                            className="shrink-0 h-11 px-4 rounded-[8px] primary-gradient text-white font-caption text-caption font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <Icon name="payments" className="text-[18px]" />
+                            Bayar {formatRupiah(remaining)}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
 
             <div className="relative">
               <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-[20px]" />
@@ -854,21 +1105,31 @@ export function PosConsole({
               ) : (
                 <div className="grid grid-cols-2 gap-3">
                   {filteredMain.map((service) => {
-                    const activeSize = resolveCardSize(service);
-                    const qty = qtyInCart(service.id, activeSize);
-                    const sizesForCard = ALL_VEHICLE_SIZES.filter((sz) => isAvailableForSize(service, sz));
-                    const otherLines = cart.filter((l) => l.serviceId === service.id && l.vehicleSize !== activeSize);
+                    const countInCart = totalQtyForService(service.id);
+                    const validCount = ALL_VEHICLE_SIZES.filter((sz) => isAvailableForSize(service, sz)).length;
                     return (
-                      <div key={service.id} className="clay-card rounded-[10px] p-3 flex flex-col gap-2">
-                        <div className="flex items-center justify-between gap-2">
+                      <button
+                        key={service.id}
+                        type="button"
+                        onClick={() => handleServiceCardClick(service)}
+                        className={`clay-card rounded-[10px] p-3.5 flex flex-col gap-2 text-left transition-all hover:border-brand-300 active:scale-[0.99] ${
+                          countInCart > 0 ? "border-primary/60 bg-brand-50/30" : ""
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 w-full">
                           <div className="w-9 h-9 rounded-[8px] bg-brand-50 border border-brand-200 flex items-center justify-center shrink-0">
                             <Icon name={CATEGORY_ICONS[service.category] ?? "build"} className="text-primary text-[20px]" />
                           </div>
-                          {otherLines.length > 0 ? (
-                            <span className="font-micro-badge text-[10px] px-1.5 py-0.5 rounded bg-brand-50 text-primary border border-brand-200 truncate">
-                              +{otherLines.map((l) => `${l.qty}x ${l.vehicleSize}`).join(", ")}
+                          {countInCart > 0 ? (
+                            <span className="px-2 py-0.5 rounded-full bg-primary text-white font-micro-badge text-micro-badge tabular-nums">
+                              {countInCart}x
                             </span>
-                          ) : null}
+                          ) : (
+                            <Icon
+                              name={validCount > 1 ? "tune" : "add_circle"}
+                              className="text-[18px] text-text-muted"
+                            />
+                          )}
                         </div>
                         <div className="flex flex-col">
                           <span className="font-body-bold text-body-bold text-text-primary leading-tight line-clamp-2">
@@ -878,64 +1139,10 @@ export function PosConsole({
                             {CATEGORY_LABELS[service.category] ?? service.category}
                           </span>
                         </div>
-                        {sizesForCard.length > 1 ? (
-                          <div className="flex flex-wrap gap-1">
-                            {sizesForCard.map((sz) => {
-                              const isPicked = sz === activeSize;
-                              const countForSz = qtyInCart(service.id, sz);
-                              return (
-                                <button
-                                  key={sz}
-                                  type="button"
-                                  onClick={() => setCardSizeMap((prev) => ({ ...prev, [service.id]: sz }))}
-                                  className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold border transition-colors ${
-                                    isPicked
-                                      ? "bg-primary text-white border-primary"
-                                      : countForSz > 0
-                                        ? "bg-brand-50 text-primary border-brand-300"
-                                        : "bg-surface-variant text-text-secondary border-border-subtle hover:bg-border-subtle"
-                                  }`}
-                                >
-                                  {sz}{countForSz > 0 ? ` (${countForSz})` : ""}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ) : null}
-                        <span className="font-body-bold text-body-bold text-primary tabular-nums">
-                          {formatRupiah(priceForSize(service, activeSize))}
+                        <span className="font-body-bold text-body-bold text-primary tabular-nums mt-auto">
+                          {priceRangeLabel(service)}
                         </span>
-                        {qty > 0 ? (
-                          <div className="flex items-center justify-between bg-surface-variant rounded-[8px] p-1 mt-auto">
-                            <button
-                              type="button"
-                              onClick={() => changeQty(service.id, activeSize, -1)}
-                              className="w-11 h-11 rounded-[6px] bg-surface border border-border-subtle flex items-center justify-center hover:bg-border-subtle transition-colors duration-150"
-                            >
-                              <Icon name="remove" className="text-[18px] text-text-secondary" />
-                            </button>
-                            <span className="font-body-bold text-body-bold text-text-primary tabular-nums">
-                              {qty}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => changeQty(service.id, activeSize, 1)}
-                              className="w-11 h-11 rounded-[6px] bg-primary hover:bg-primary-hover text-white flex items-center justify-center transition-colors duration-150"
-                            >
-                              <Icon name="add" className="text-[18px]" />
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => addToCart(service.id, activeSize)}
-                            className="min-h-[44px] mt-auto rounded-[8px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary font-caption text-caption flex items-center justify-center gap-1 transition-colors duration-150"
-                          >
-                            <Icon name="add" className="text-[16px]" />
-                            Tambah ({activeSize})
-                          </button>
-                        )}
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -949,82 +1156,37 @@ export function PosConsole({
                 </h2>
                 <div className="flex flex-col gap-2">
                   {filteredAddon.map((service) => {
-                    const activeSize = resolveCardSize(service);
-                    const qty = qtyInCart(service.id, activeSize);
-                    const sizesForCard = ALL_VEHICLE_SIZES.filter((sz) => isAvailableForSize(service, sz));
+                    const countInCart = totalQtyForService(service.id);
                     return (
-                      <div
+                      <button
                         key={service.id}
-                        className="clay-card rounded-[10px] p-3 flex flex-col gap-2"
+                        type="button"
+                        onClick={() => handleServiceCardClick(service)}
+                        className={`clay-card rounded-[10px] p-3 flex items-center gap-3 text-left transition-all hover:border-brand-300 ${
+                          countInCart > 0 ? "border-primary/60 bg-brand-50/30" : ""
+                        }`}
                       >
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-[8px] bg-surface-variant flex items-center justify-center shrink-0">
-                            <Icon name="add_circle" className="text-primary text-[20px]" />
-                          </div>
-                          <div className="flex flex-col min-w-0 flex-1">
-                            <span className="font-body-bold text-body-bold text-text-primary truncate">
-                              {service.name}
-                            </span>
-                            <span className="font-body-bold text-body-bold text-primary tabular-nums">
-                              {formatRupiah(priceForSize(service, activeSize))}
-                            </span>
-                          </div>
-                          {qty > 0 ? (
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => changeQty(service.id, activeSize, -1)}
-                                className="w-11 h-11 rounded-[8px] bg-surface-variant border border-border-subtle flex items-center justify-center"
-                              >
-                                <Icon name="remove" className="text-[18px] text-text-secondary" />
-                              </button>
-                              <span className="font-body-bold text-body-bold text-text-primary w-5 text-center tabular-nums">
-                                {qty}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => changeQty(service.id, activeSize, 1)}
-                                className="w-11 h-11 rounded-[8px] bg-primary hover:bg-primary-hover text-white flex items-center justify-center"
-                              >
-                                <Icon name="add" className="text-[18px]" />
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => addToCart(service.id, activeSize)}
-                              aria-label={`Tambah ${service.name} (${activeSize})`}
-                              className="w-11 h-11 rounded-[8px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary flex items-center justify-center transition-colors duration-150"
-                            >
-                              <Icon name="add" className="text-[20px]" />
-                            </button>
-                          )}
+                        <div className="w-10 h-10 rounded-[8px] bg-surface-variant flex items-center justify-center shrink-0">
+                          <Icon name="add_circle" className="text-primary text-[20px]" />
                         </div>
-                        {sizesForCard.length > 1 ? (
-                          <div className="flex flex-wrap gap-1 pl-13">
-                            {sizesForCard.map((sz) => {
-                              const isPicked = sz === activeSize;
-                              const countForSz = qtyInCart(service.id, sz);
-                              return (
-                                <button
-                                  key={sz}
-                                  type="button"
-                                  onClick={() => setCardSizeMap((prev) => ({ ...prev, [service.id]: sz }))}
-                                  className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold border transition-colors ${
-                                    isPicked
-                                      ? "bg-primary text-white border-primary"
-                                      : countForSz > 0
-                                        ? "bg-brand-50 text-primary border-brand-300"
-                                        : "bg-surface-variant text-text-secondary border-border-subtle hover:bg-border-subtle"
-                                  }`}
-                                >
-                                  {sz}{countForSz > 0 ? ` (${countForSz})` : ""}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ) : null}
-                      </div>
+                        <div className="flex flex-col min-w-0 flex-1">
+                          <span className="font-body-bold text-body-bold text-text-primary truncate">
+                            {service.name}
+                          </span>
+                          <span className="font-body-bold text-body-bold text-primary tabular-nums">
+                            {priceRangeLabel(service)}
+                          </span>
+                        </div>
+                        {countInCart > 0 ? (
+                          <span className="px-2.5 py-1 rounded-full bg-primary text-white font-caption text-caption font-semibold tabular-nums">
+                            {countInCart}x
+                          </span>
+                        ) : (
+                          <span className="w-10 h-10 rounded-[8px] bg-brand-50 border border-brand-200 text-primary flex items-center justify-center shrink-0">
+                            <Icon name="add" className="text-[20px]" />
+                          </span>
+                        )}
+                      </button>
                     );
                   })}
                 </div>
@@ -1141,9 +1303,11 @@ export function PosConsole({
                 </div>
               )}
             </section>
+              </>
+            )}
           </div>
 
-          {itemCount > 0 ? (
+          {posTab === "order" && itemCount > 0 ? (
             <div className="fixed bottom-nav-offset left-0 right-0 z-action-bar px-gutter md:hidden">
               <div className="bg-surface rounded-[10px] px-4 py-3 border border-border-strong shadow-modal">
                 <div className="flex items-center justify-between mb-2">
@@ -1198,57 +1362,53 @@ export function PosConsole({
 
           <div className="px-gutter md:px-5 py-4 flex flex-col gap-4">
             <section className="clay-card rounded-[10px] p-4 flex flex-col gap-3">
-              <h2 className="font-body-bold text-body-bold text-text-primary flex items-center gap-2">
-                <Icon name="directions_car" className="text-[20px] text-primary" />
-                Data Kendaraan
-              </h2>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="flex flex-col gap-1">
-                  <span className="font-caption text-caption text-text-secondary">
-                    Nomor Plat
+              <button
+                type="button"
+                onClick={() => setShowVehicleDetails((v) => !v)}
+                className="flex items-center justify-between gap-2 text-left"
+              >
+                <span className="font-body-bold text-body-bold text-text-primary flex items-center gap-2">
+                  <Icon name="directions_car" className="text-[20px] text-primary" />
+                  Identitas Kendaraan
+                  <span className="font-micro-badge text-micro-badge px-2 py-0.5 rounded bg-surface-variant text-text-muted">
+                    {hasCoatingInCart ? "Disarankan (Coating)" : "Opsional"}
                   </span>
-                  <input
-                    value={licensePlate}
-                    onChange={ubahTeks("licensePlate", setLicensePlate)}
-                    placeholder="B 1234 XYZ"
-                    className={`h-11 px-3 rounded-[8px] border bg-surface font-body text-body text-text-primary uppercase outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                      fieldError?.field === "licensePlate" ? "border-danger-base ring-1 ring-danger-base" : "border-border-strong"
-                    }`}
-                  />
-                  {fieldError?.field === "licensePlate" ? (
-                    <span className="font-caption text-caption text-danger-text">
-                      {fieldError.message}
-                    </span>
-                  ) : null}
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-caption text-caption text-text-secondary">
-                    Model
-                  </span>
-                  <input
-                    value={vehicleModel}
-                    onChange={ubahTeks("vehicleModel", setVehicleModel)}
-                    placeholder="Avanza"
-                    className={`h-11 px-3 rounded-[8px] border bg-surface font-body text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                      fieldError?.field === "vehicleModel" ? "border-danger-base ring-1 ring-danger-base" : "border-border-strong"
-                    }`}
-                  />
-                  {fieldError?.field === "vehicleModel" ? (
-                    <span className="font-caption text-caption text-danger-text">
-                      {fieldError.message}
-                    </span>
-                  ) : null}
-                </label>
-              </div>
-              <div className="flex items-center gap-2 text-text-secondary font-caption text-caption">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-brand-50 border border-brand-200 text-primary">
-                  <Icon name={vehicleType === "motor" ? "two_wheeler" : "directions_car"} className="text-[14px]" />
-                  {vehicleType === "motor" ? "Motor" : "Mobil"}
                 </span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-surface-variant border border-border-subtle">
-                  {sizeLabel(effSize)}
-                </span>
-              </div>
+                <Icon
+                  name={showVehicleDetails || hasCoatingInCart ? "expand_less" : "expand_more"}
+                  className="text-[20px] text-text-muted"
+                />
+              </button>
+              {(showVehicleDetails || hasCoatingInCart) ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="flex flex-col gap-1">
+                    <span className="font-caption text-caption text-text-secondary">
+                      Nomor Plat (Opsional)
+                    </span>
+                    <input
+                      value={licensePlate}
+                      onChange={ubahTeks("licensePlate", setLicensePlate)}
+                      placeholder="B 1234 XYZ"
+                      className="h-11 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary uppercase outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-caption text-caption text-text-secondary">
+                      Model (Opsional)
+                    </span>
+                    <input
+                      value={vehicleModel}
+                      onChange={ubahTeks("vehicleModel", setVehicleModel)}
+                      placeholder="Avanza / NMAX"
+                      className="h-11 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    />
+                  </label>
+                </div>
+              ) : (
+                <p className="font-caption text-caption text-text-muted">
+                  Bisa dikosongkan untuk order cuci cepat atau multi-unit. Ketuk untuk isi plat/model.
+                </p>
+              )}
             </section>
 
             {role !== "karyawan" && (
@@ -1523,11 +1683,32 @@ export function PosConsole({
                 </span>
               </div>
               {resolved.map((line) => (
-                <div key={line.lineKey} className="flex flex-col gap-1">
+                <div key={line.lineKey} className="flex flex-col gap-1 py-1 border-b border-border-subtle/50 last:border-b-0">
                   <div className="flex items-center justify-between font-body text-body gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => changeLineQty(line.lineKey, -1)}
+                          aria-label="Kurangi jumlah"
+                          className="w-6 h-6 rounded bg-surface-variant border border-border-subtle flex items-center justify-center text-text-secondary"
+                        >
+                          <Icon name="remove" className="text-[13px]" />
+                        </button>
+                        <span className="w-5 text-center font-body-bold text-[13px] tabular-nums">
+                          {line.qty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => changeLineQty(line.lineKey, 1)}
+                          aria-label="Tambah jumlah"
+                          className="w-6 h-6 rounded bg-surface-variant border border-border-subtle flex items-center justify-center text-primary"
+                        >
+                          <Icon name="add" className="text-[13px]" />
+                        </button>
+                      </div>
                       <span className="text-text-secondary truncate">
-                        {line.qty}x {line.service.name}
+                        {line.service.name}
                       </span>
                       <span className="px-1.5 py-0.5 rounded bg-brand-50 border border-brand-200 text-primary text-[10px] font-semibold shrink-0">
                         {line.vehicleSize}
@@ -1561,7 +1742,7 @@ export function PosConsole({
                             : c
                         ));
                       }}
-                      className="flex flex-col items-end hover:opacity-80 transition-opacity"
+                      className="flex flex-col items-end hover:opacity-80 transition-opacity shrink-0"
                     >
                       <span className={`font-body-bold tabular-nums ${line.customPrice !== undefined ? "text-warning-text" : "text-text-primary"}`}>
                         {formatRupiah(line.price * line.qty)}
@@ -1573,6 +1754,11 @@ export function PosConsole({
                       )}
                     </button>
                   </div>
+                  {line.unitNote ? (
+                    <span className="font-micro-badge text-micro-badge text-text-muted pl-16">
+                      Unit: {line.unitNote}
+                    </span>
+                  ) : null}
                   {line.discountNote && (
                     <div className="flex items-center gap-1 px-2 py-0.5 bg-warning-surface border border-amber-200 rounded-[6px] w-fit">
                       <Icon name="local_offer" className="text-[12px] text-warning-text" />
@@ -1643,5 +1829,6 @@ export function PosConsole({
         </div>
       </div>
     </div>
+    </>
   );
 }

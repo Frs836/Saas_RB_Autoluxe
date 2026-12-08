@@ -8,6 +8,7 @@ import { formatRupiah, formatTimeWib, formatDateWib } from "@/lib/format";
 import { PAYMENT_LABELS, whatsappLink } from "@/lib/pos";
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
+import { OrderPaymentModal, type PayableOrder } from "@/components/pos/order-payment-modal";
 import { useSingleFlight } from "@/lib/use-single-flight";
 import { useToast } from "@/components/toast";
 import {
@@ -35,6 +36,7 @@ export type QueueOrder = {
   service_package: string | null;
   status: string;
   total_price: number | null;
+  paid_amount?: number | null;
   payment_method: string | null;
   payment_state: string | null;
   created_at: string;
@@ -174,11 +176,13 @@ export function OrderQueue({
   orders: initialOrders,
   canManage,
   canStartWork,
+  canRecordPayment = false,
   role,
 }: {
   orders: QueueOrder[];
   canManage: boolean;
   canStartWork?: boolean;
+  canRecordPayment?: boolean;
   role: string;
 }) {
   const router = useRouter();
@@ -191,6 +195,7 @@ export function OrderQueue({
   const [customDate, setCustomDate] = useState(() => wibDateKey(new Date()));
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [payingOrder, setPayingOrder] = useState<PayableOrder | null>(null);
 
   // Modal state
   const [showTeamModal, setShowTeamModal] = useState(false);
@@ -390,6 +395,11 @@ export function OrderQueue({
 
   return (
     <>
+      <OrderPaymentModal
+        order={payingOrder}
+        onClose={() => setPayingOrder(null)}
+        onSuccess={() => router.refresh()}
+      />
       {/* ── Modal Pilih Tim ── */}
       {claimOrder && (
         <Modal open={showTeamModal} onClose={() => setShowTeamModal(false)} title="Pilih Rekan Kerja">
@@ -679,7 +689,7 @@ export function OrderQueue({
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <h3 className="font-body-bold text-body-bold text-text-primary truncate lg:whitespace-normal">
-                          {order.vehicle_model ?? "Kendaraan"}
+                          {order.vehicle_model || order.service_package || "Order Multi-Unit"}
                         </h3>
                         {order.license_plate && (
                           <span className="font-micro-badge text-micro-badge px-1.5 py-0.5 rounded-[6px] bg-surface-variant border border-border-subtle text-text-secondary font-mono shrink-0">
@@ -757,9 +767,9 @@ export function OrderQueue({
                           {PAYMENT_LABELS[order.payment_method] ?? order.payment_method}
                         </span>
                       )}
-                      {order.payment_state === "unpaid" && (
+                      {(order.payment_state === "unpaid" || order.payment_state === "partial") && (
                         <span className="px-2 py-0.5 rounded-[6px] bg-warning-surface border border-amber-200 text-warning-text font-micro-badge text-micro-badge">
-                          Bayar Nanti
+                          {order.payment_state === "partial" ? "DP / Belum Lunas" : "Bayar Nanti"}
                         </span>
                       )}
                     </div>
@@ -772,7 +782,32 @@ export function OrderQueue({
                   )}
 
                   {/* action buttons */}
-                  <div className="flex items-center gap-2 pt-1">
+                  <div className="flex items-center gap-2 pt-1 flex-wrap">
+                    {(canRecordPayment || canManage) &&
+                      (order.payment_state === "unpaid" || order.payment_state === "partial") &&
+                      order.status !== "cancelled" &&
+                      order.status !== "diserahkan" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPayingOrder({
+                              id: order.id,
+                              order_number: order.order_number,
+                              license_plate: order.license_plate,
+                              vehicle_model: order.vehicle_model,
+                              service_package: order.service_package,
+                              customer_name: order.customer_name,
+                              total_price: Number(order.total_price ?? 0),
+                              paid_amount: Number(order.paid_amount ?? 0),
+                              payment_state: order.payment_state,
+                            })
+                          }
+                          className="min-h-[44px] px-3 rounded-[8px] bg-amber-600 hover:bg-amber-700 text-white font-caption text-caption font-semibold flex items-center gap-1.5 shrink-0 transition-colors"
+                        >
+                          <Icon name="payments" className="text-[18px]" />
+                          Terima Bayar
+                        </button>
+                      )}
                     {waHref && (
                       <a
                         href={waHref}

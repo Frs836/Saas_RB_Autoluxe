@@ -61,6 +61,7 @@ export default async function OrderQueuePage() {
         orders={queueOrders}
         canManage={canManage}
         canStartWork={can(session.role, "order.start_work", session.permissions)}
+        canRecordPayment={can(session.role, "cash.record_payment", session.permissions)}
         role={session.role}
       />
       <BottomNav role={session.role} />

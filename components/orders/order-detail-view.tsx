@@ -18,6 +18,7 @@ import {
 } from "@/lib/pos";
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
+import { OrderPaymentModal } from "@/components/pos/order-payment-modal";
 import {
   applyOrderStatusAction,
   advanceHandoverAction,
@@ -185,6 +186,7 @@ export function OrderDetailView({
   const [kameraGagal, setKameraGagal] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showPayModal, setShowPayModal] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
@@ -791,6 +793,40 @@ export function OrderDetailView({
           ))}
         </div>
       ) : null}
+
+      {(order.paymentState === "unpaid" || order.paymentState === "partial") &&
+        order.status !== "cancelled" &&
+        order.status !== "diserahkan" ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setShowPayModal(true)}
+              className="w-full min-h-[44px] py-2.5 px-3 rounded-[8px] bg-amber-600 hover:bg-amber-700 text-white font-body-bold text-body-bold flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Icon name="payments" className="text-[18px]" />
+              Terima Pembayaran ({formatRupiah(Math.max(0, order.totalPrice - (order.paidAmount ?? 0)))})
+            </button>
+            <OrderPaymentModal
+              order={
+                showPayModal
+                  ? {
+                      id: order.id,
+                      order_number: order.orderNumber,
+                      license_plate: order.licensePlate,
+                      vehicle_model: order.vehicleModel,
+                      service_package: order.servicePackage,
+                      customer_name: order.customerName,
+                      total_price: order.totalPrice,
+                      paid_amount: order.paidAmount ?? 0,
+                      payment_state: order.paymentState,
+                    }
+                  : null
+              }
+              onClose={() => setShowPayModal(false)}
+              onSuccess={() => router.refresh()}
+            />
+          </>
+        ) : null}
 
       {butuhTeknisi ? (
         <p className="px-1 font-caption text-caption text-warning-text flex items-center gap-1">

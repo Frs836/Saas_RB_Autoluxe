@@ -20,7 +20,7 @@ export default async function PosPage() {
   // sedang dipilih manajer, supaya kas titipan tidak masuk ke cabang lain.
   const staffBranchId = profile.homeBranchId ?? branchId;
 
-  const [servicesRes, teamRes, busyRes, branchRes, openShiftRes] = await Promise.all([
+  const [servicesRes, teamRes, busyRes, branchRes, openShiftRes, unpaidRes] = await Promise.all([
     supabase
       .from("services")
       .select(
@@ -68,6 +68,23 @@ export default async function PosPage() {
           .eq("status", "open")
           .limit(1)
           .maybeSingle(),
+    (staffBranchId
+      ? supabase
+          .from("orders")
+          .select(
+            "id, order_number, license_plate, vehicle_model, service_package, customer_name, total_price, paid_amount, payment_state, status, created_at",
+          )
+          .eq("branch_id", staffBranchId)
+      : supabase
+          .from("orders")
+          .select(
+            "id, order_number, license_plate, vehicle_model, service_package, customer_name, total_price, paid_amount, payment_state, status, created_at",
+          )
+    )
+      .in("payment_state", ["unpaid", "partial"])
+      .not("status", "in", '("cancelled","diserahkan")')
+      .order("created_at", { ascending: false })
+      .limit(100),
   ]);
 
   const services = (servicesRes.data ?? []) as PosService[];
@@ -84,12 +101,26 @@ export default async function PosPage() {
 
   const hasOpenShift = Boolean(openShiftRes.data?.id);
   const canOpenShift = can(profile.role, "cash.shift_manage", profile.permissions);
+  const unpaidOrders = (unpaidRes.data ?? []).map((o) => ({
+    id: o.id as string,
+    order_number: o.order_number as string,
+    license_plate: o.license_plate as string | null,
+    vehicle_model: o.vehicle_model as string | null,
+    service_package: o.service_package as string | null,
+    customer_name: o.customer_name as string | null,
+    total_price: Number(o.total_price ?? 0),
+    paid_amount: Number(o.paid_amount ?? 0),
+    payment_state: o.payment_state as string,
+    status: o.status as string,
+    created_at: o.created_at as string,
+  }));
 
   return (
     <div className="flex flex-col w-full min-h-screen pb-nav md:pb-8">
       <PosConsole
         services={services}
         teamOptions={teamOptions}
+        unpaidOrders={unpaidOrders}
         branchName={branchName}
         canCreate={can(profile.role, "pos.create", profile.permissions)}
         hasOpenShift={hasOpenShift}

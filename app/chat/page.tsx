@@ -12,7 +12,7 @@ export const metadata = {
 export default async function BranchChatPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ branch?: string }>;
+  searchParams?: Promise<{ branch?: string; dm?: string }>;
 }) {
   const session = await requireSession();
   const params = searchParams ? await searchParams : undefined;
@@ -46,7 +46,7 @@ export default async function BranchChatPage({
     p_branch_id: activeBranchId,
   });
 
-  const [branchRes, branchesListRes, membersRes, messagesRes, muteRes] =
+  const [branchRes, branchesListRes, membersRes, messagesRes, muteRes, dmThreadsRes] =
     await Promise.all([
       supabase
         .from("branches")
@@ -80,6 +80,11 @@ export default async function BranchChatPage({
         .eq("branch_id", activeBranchId)
         .eq("profile_id", session.id)
         .maybeSingle(),
+      (supabase as any)
+        .from("direct_chat_threads")
+        .select("id, branch_id, user_a_id, user_b_id, last_message_at, last_message_preview")
+        .eq("branch_id", activeBranchId)
+        .order("last_message_at", { ascending: false, nullsFirst: false }),
     ]);
 
   const rawMessages = ((messagesRes.data ?? []) as any[]).reverse();
@@ -140,6 +145,15 @@ export default async function BranchChatPage({
         initialMessages={initialMessages}
         initialReceipts={initialReceipts}
         initialMuted={Boolean(muteRes.data?.is_muted)}
+        initialDmThreads={(dmThreadsRes.data ?? []).map((t: any) => ({
+          id: t.id as string,
+          branchId: t.branch_id as string,
+          userAId: t.user_a_id as string,
+          userBId: t.user_b_id as string,
+          lastMessageAt: (t.last_message_at as string | null) ?? null,
+          lastMessagePreview: (t.last_message_preview as string | null) ?? null,
+        }))}
+        initialDmThreadId={params?.dm ?? null}
       />
       <BottomNav role={session.role} />
     </div>

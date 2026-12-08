@@ -15,6 +15,7 @@ import {
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
+import { DirectChatPanel, type DirectThread } from "@/components/chat/direct-chat-panel";
 
 export type ChatMember = {
   id: string;
@@ -96,6 +97,8 @@ export function BranchChatView({
   initialMessages,
   initialReceipts,
   initialMuted,
+  initialDmThreads = [],
+  initialDmThreadId = null,
 }: {
   branchId: string;
   branchName: string;
@@ -107,10 +110,13 @@ export function BranchChatView({
   initialMessages: ChatMessage[];
   initialReceipts: ChatReceipt[];
   initialMuted: boolean;
+  initialDmThreads?: DirectThread[];
+  initialDmThreadId?: string | null;
 }) {
   const router = useRouter();
   const toast = useToast();
   const supabase = useMemo(() => createClient(), []);
+  const [chatTab, setChatTab] = useState<"group" | "dm">(initialDmThreadId ? "dm" : "group");
 
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
   const [receipts, setReceipts] = useState<ChatReceipt[]>(initialReceipts);
@@ -544,69 +550,104 @@ export function BranchChatView({
   return (
     <div className="flex flex-col h-[calc(100dvh-var(--nav-h)-env(safe-area-inset-bottom))] md:h-dvh bg-[#efeae2]">
       {/* Header Grup Chat (klik untuk detail anggota) */}
-      <header className="sticky top-0 z-30 bg-surface border-b border-border px-3 py-2.5 flex items-center justify-between gap-2 shadow-2xs pt-safe">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <Link
-            href="/dashboard"
-            className="w-9 h-9 rounded-[8px] bg-surface-variant flex items-center justify-center text-text-primary shrink-0 md:hidden"
-            aria-label="Kembali"
-          >
-            <Icon name="arrow_back" className="text-[20px]" />
-          </Link>
-          <button
-            type="button"
-            onClick={() => setGroupInfoOpen(true)}
-            className="flex items-center gap-2.5 min-w-0 flex-1 text-left hover:opacity-85 transition-opacity"
-          >
-            <div className="w-10 h-10 rounded-full primary-gradient text-white flex items-center justify-center shrink-0">
-              <Icon name="groups" className="text-[22px]" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <h1 className="font-body-bold text-[14px] text-text-primary truncate">
-                Grup {branchName}
-              </h1>
-              <p className="font-caption text-[11px] text-text-muted truncate">
-                {members.length} anggota • Ketuk untuk lihat anggota
-              </p>
-            </div>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {canSwitchBranch && branches.length > 1 && (
-            <select
-              value={branchId}
-              onChange={(e) => router.push(`/chat?branch=${e.target.value}`)}
-              className="h-9 px-2 rounded-[8px] border border-border bg-surface-container-low text-[12px] text-text-primary max-w-[130px]"
+      <header className="sticky top-0 z-30 bg-surface border-b border-border px-3 py-2 flex flex-col gap-2 shadow-2xs pt-safe">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <Link
+              href="/dashboard"
+              className="w-9 h-9 rounded-[8px] bg-surface-variant flex items-center justify-center text-text-primary shrink-0 md:hidden"
+              aria-label="Kembali"
             >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="button"
-            disabled={muteBusy}
-            onClick={handleToggleMute}
-            title={isMuted ? "Unmute Notifikasi" : "Mute Notifikasi"}
-            className={`h-9 px-2.5 rounded-[8px] border text-[12px] font-body-bold flex items-center gap-1 transition-colors ${
-              isMuted
-                ? "bg-amber-50 border-amber-200 text-amber-800"
-                : "bg-surface-variant border-border text-text-secondary"
-            }`}
-          >
-            <Icon
-              name={isMuted ? "notifications_off" : "notifications_active"}
-              className="text-[18px]"
-            />
-            <span className="hidden sm:inline">
-              {isMuted ? "Muted" : "Notif On"}
-            </span>
-          </button>
+              <Icon name="arrow_back" className="text-[20px]" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => setGroupInfoOpen(true)}
+              className="flex items-center gap-2.5 min-w-0 flex-1 text-left hover:opacity-85 transition-opacity"
+            >
+              <div className="w-10 h-10 rounded-full primary-gradient text-white flex items-center justify-center shrink-0">
+                <Icon name={chatTab === "dm" ? "person" : "groups"} className="text-[22px]" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h1 className="font-body-bold text-[14px] text-text-primary truncate">
+                  {chatTab === "dm" ? `Chat Pribadi • ${branchName}` : `Grup ${branchName}`}
+                </h1>
+                <p className="font-caption text-[11px] text-text-muted truncate">
+                  {members.length} anggota • Ketuk untuk lihat anggota
+                </p>
+              </div>
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {canSwitchBranch && branches.length > 1 && (
+              <select
+                value={branchId}
+                onChange={(e) => router.push(`/chat?branch=${e.target.value}`)}
+                className="h-9 px-2 rounded-[8px] border border-border bg-surface-container-low text-[12px] text-text-primary max-w-[110px]"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {chatTab === "group" && (
+              <button
+                type="button"
+                disabled={muteBusy}
+                onClick={handleToggleMute}
+                title={isMuted ? "Unmute Notifikasi" : "Mute Notifikasi"}
+                className={`h-9 px-2 rounded-[8px] border text-[12px] font-body-bold flex items-center gap-1 transition-colors ${
+                  isMuted
+                    ? "bg-amber-50 border-amber-200 text-amber-800"
+                    : "bg-surface-variant border-border text-text-secondary"
+                }`}
+              >
+                <Icon
+                  name={isMuted ? "notifications_off" : "notifications_active"}
+                  className="text-[18px]"
+                />
+                <span className="hidden sm:inline">
+                  {isMuted ? "Muted" : "Notif On"}
+                </span>
+              </button>
+            )}
+            <div className="flex items-center bg-surface-container-low rounded-[8px] p-0.5 border border-border-subtle shrink-0">
+              <button
+                type="button"
+                onClick={() => setChatTab("group")}
+                className={`px-2.5 h-8 rounded-[6px] font-caption text-[11px] font-semibold transition-colors ${
+                  chatTab === "group" ? "bg-primary text-white" : "text-text-secondary"
+                }`}
+              >
+                Grup
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatTab("dm")}
+                className={`px-2.5 h-8 rounded-[6px] font-caption text-[11px] font-semibold transition-colors ${
+                  chatTab === "dm" ? "bg-primary text-white" : "text-text-secondary"
+                }`}
+              >
+                Pribadi
+              </button>
+            </div>
+          </div>
         </div>
       </header>
+
+      {chatTab === "dm" ? (
+        <DirectChatPanel
+          branchId={branchId}
+          currentUserId={currentUserId}
+          currentUserRole={currentUserRole}
+          members={members}
+          initialThreads={initialDmThreads}
+          initialThreadId={initialDmThreadId}
+        />
+      ) : (
+      <>
 
       {/* Banner Pinned Urgent (7 Hari) */}
       {pinnedUrgentMessages.length > 0 && (
@@ -1306,6 +1347,8 @@ export function BranchChatView({
             )}
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

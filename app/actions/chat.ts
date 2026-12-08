@@ -249,3 +249,127 @@ export async function clearAllBranchChatAction(
   revalidatePath("/chat");
   return { ok: true };
 }
+
+export async function sendDirectChatMessageAction(input: {
+  threadId: string;
+  branchId: string;
+  body: string;
+  mediaType: "text" | "image" | "audio";
+  mediaPath?: string | null;
+  audioDurationSec?: number | null;
+  replyToId?: string | null;
+}): Promise<ActionResult<{ id: string }>> {
+  const session = await getSessionProfile();
+  if (!session) return { ok: false, message: "Sesi berakhir. Silakan login kembali." };
+
+  const cleanBody = input.body.trim();
+  if (input.mediaType === "text" && !cleanBody) {
+    return { ok: false, message: "Pesan tidak boleh kosong." };
+  }
+
+  const supabase = await createClient();
+  const { data: thread } = await (supabase as any)
+    .from("direct_chat_threads")
+    .select("id, branch_id, user_a_id, user_b_id")
+    .eq("id", input.threadId)
+    .maybeSingle();
+
+  if (!thread) {
+    return { ok: false, message: "Percakapan pribadi tidak ditemukan." };
+  }
+  if (thread.user_a_id !== session.id && thread.user_b_id !== session.id) {
+    return {
+      ok: false,
+      message: "Mode pantau hanya dapat membaca & menghapus pesan, tidak bisa mengirim pesan.",
+    };
+  }
+
+  const { data: inserted, error } = await (supabase as any)
+    .from("direct_chat_messages")
+    .insert({
+      thread_id: input.threadId,
+      branch_id: thread.branch_id,
+      sender_id: session.id,
+      body: cleanBody || null,
+      media_type: input.mediaType,
+      media_path: input.mediaPath ?? null,
+      audio_duration_sec: input.audioDurationSec ?? null,
+      reply_to_id: input.replyToId ?? null,
+    })
+    .select("id")
+    .single();
+
+  if (error || !inserted) {
+    return { ok: false, message: error?.message ?? "Gagal mengirim pesan pribadi." };
+  }
+
+  const previewText =
+    input.mediaType === "image"
+      ? cleanBody
+        ? `📷 ${cleanBody}`
+        : "📷 Mengirim foto"
+      : input.mediaType === "audio"
+        ? `🎤 Voice Note (${input.audioDurationSec ?? 0} dtk)`
+        : cleanBody;
+
+  const db = adminClient();
+  await (db as any)
+    .from("direct_chat_threads")
+    .update({
+      last_message_at: new Date().toISOString(),
+      last_message_preview: previewText.slice(0, 120),
+    })
+    .eq("id", input.threadId);
+
+  const recipientId =
+    thread.user_a_id === session.id ? (thread.user_b_id as string) : (thread.user_a_id as string);
+
+  try {
+    await sendPushToProfiles({
+      profileIds: [recipientId],
+      title: `💬 Pesan Pribadi • ${session.fullName}`,
+      body: previewText.slice(0, 140),
+      url: `/chat?branch=${thread.branch_id}&dm=${input.threadId}`,
+    });
+  } catch (pushErr) {
+    console.error("[dm push] non-fatal error:", pushErr);
+  }
+
+  revalidatePath("/chat");
+  return { ok: true, data: { id: inserted.id as string } };
+}
+
+export async function deleteDirectChatMessageAction(
+  messageId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const session = await getSessionProfile();
+  if (!session) return { ok: false, message: "Sesi tidak valid." };
+
+  const supabase = await createClient();
+  const { error } = await (supabase as any).rpc("delete_direct_message", {
+    p_message_id: messageId,
+  });
+
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/chat");
+  return { ok: true };
+}
+
+export async function clearDirectThreadAction(
+  threadId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const session = await getSessionProfile();
+  if (!session) return { ok: false, message: "Sesi tidak valid." };
+  if (session.role !== "maintainer") {
+    return { ok: false, message: "Hanya Maintainer yang dapat mereset seluruh pesan DM." };
+  }
+
+  const supabase = await createClient();
+  const { error } = await (supabase as any).rpc("clear_direct_thread_messages", {
+    p_thread_id: threadId,
+  });
+
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/chat");
+  return { ok: true };
+}

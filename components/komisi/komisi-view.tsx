@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { formatRupiah } from "@/lib/format";
 import { Icon } from "@/components/ui/icon";
+import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 
 export type KomisiRow = {
   profileId:     string;
@@ -12,6 +13,7 @@ export type KomisiRow = {
   role:          string;
   branchName:    string;
   totalOrders:   number;
+  orderCount?:   number;
   leadOrders:    number;
   memberOrders:  number;
   totalRevenue:  number;
@@ -89,6 +91,7 @@ export function KomisiView({
           role:          r.role           as string,
           branchName:    r.branch_name    as string,
           totalOrders:   Number(r.total_orders   ?? 0),
+          orderCount:    Number(r.order_count    ?? r.total_orders ?? 0),
           leadOrders:    Number(r.lead_orders    ?? 0),
           memberOrders:  Number(r.member_orders  ?? 0),
           totalRevenue:  Number(r.total_revenue  ?? 0),
@@ -111,6 +114,30 @@ export function KomisiView({
   // Totals
   const totalOrders  = filtered.reduce((s, r) => s + r.totalOrders,  0);
   const totalRevenue = filtered.reduce((s, r) => s + r.totalRevenue, 0);
+
+  async function handleExportExcel() {
+    const XLSX = await import("xlsx");
+    const sheetRows = [
+      ["Nama Karyawan", "Role", "Cabang", "Total Unit", "Total Order", "Unit Lead", "Unit Anggota", "Unit Wash", "Unit Coating", "Unit Poles", "Unit Lainnya", "Total Revenue"],
+      ...filtered.map((r) => [
+        r.fullName,
+        ROLE_LABELS[r.role] ?? r.role,
+        r.branchName,
+        r.totalOrders,
+        r.orderCount ?? r.totalOrders,
+        r.leadOrders,
+        r.memberOrders,
+        r.washOrders,
+        r.coatingOrders,
+        r.polesOrders,
+        r.otherOrders,
+        r.totalRevenue,
+      ]),
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheetRows), "Komisi & Unit Staf");
+    await exportWorkbookXlsx(XLSX, wb, `Komisi-Staf-${from}_${to}.xlsx`);
+  }
 
   return (
     <div className="px-gutter py-4 flex flex-col gap-4 lg:max-w-5xl lg:mx-auto lg:px-6">
@@ -185,15 +212,25 @@ export function KomisiView({
         </div>
       </div>
 
-      {/* Search */}
-      <div className="relative">
-        <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-[20px]" />
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Cari nama karyawan atau cabang..."
-          className="w-full h-11 pl-10 pr-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        />
+        {/* Search & Export */}
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-[20px]" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari nama karyawan atau cabang..."
+            className="w-full h-11 pl-10 pr-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={handleExportExcel}
+          className="h-11 px-4 rounded-[8px] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 font-caption text-caption font-semibold flex items-center gap-1.5 shrink-0"
+        >
+          <Icon name="download" className="text-[18px]" />
+          Excel
+        </button>
       </div>
 
       {/* Staff list */}
@@ -228,9 +265,11 @@ export function KomisiView({
 
                   <div className="flex flex-col items-end shrink-0">
                     <span className="font-headline-2 text-headline-2 text-text-primary tabular-nums">
-                      {row.totalOrders}
+                      {row.totalOrders} unit
                     </span>
-                    <span className="font-micro-badge text-micro-badge text-text-muted">unit</span>
+                    <span className="font-micro-badge text-micro-badge text-text-muted tabular-nums">
+                      {row.orderCount ?? row.totalOrders} order
+                    </span>
                   </div>
 
                   <Icon

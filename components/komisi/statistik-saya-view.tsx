@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { formatRupiah, formatDateWib } from "@/lib/format";
 import { Icon } from "@/components/ui/icon";
+import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 import Link from "next/link";
 
 type OrderRow = {
@@ -74,6 +75,25 @@ export function StatistikSayaView({
     });
   }
 
+  async function handleExportExcel() {
+    const XLSX = await import("xlsx");
+    const rows = [
+      ["Tanggal", "Peran", "Layanan", "Kendaraan", "Plat Nomor", "Status", "Total"],
+      ...orders.map((o) => [
+        formatDateWib(o.createdAt),
+        o.isLead ? "Lead" : "Anggota",
+        o.servicePackage,
+        o.vehicleModel ?? "-",
+        o.licensePlate ?? "-",
+        STATUS_LABEL[o.status] ?? o.status,
+        o.totalPrice,
+      ]),
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "Statistik Saya");
+    await exportWorkbookXlsx(XLSX, wb, `Statistik-Saya-${fromDate}_${toDate}.xlsx`);
+  }
+
   return (
     <div className="flex flex-col gap-3 lg:grid lg:grid-cols-3 lg:gap-6 lg:px-6 lg:py-6 lg:items-start">
       {/* Filter - left col */}
@@ -116,7 +136,17 @@ export function StatistikSayaView({
         </div>
       ) : (
         <>
-          <p className="font-caption text-caption text-text-muted">{orders.length} order ditemukan</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-caption text-caption text-text-muted">{orders.length} order ditemukan</p>
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="h-9 px-3 rounded-[8px] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 font-caption text-caption font-semibold flex items-center gap-1"
+            >
+              <Icon name="download" className="text-[16px]" />
+              Excel
+            </button>
+          </div>
           <div className="flex flex-col gap-3">
             {orders.map((o) => (
               <Link key={o.id} href={`/pos/orders/${o.id}`}

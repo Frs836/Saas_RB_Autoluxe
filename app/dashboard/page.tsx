@@ -17,6 +17,7 @@ import { lookupSession, scopedBranchId } from "@/lib/rbac-guard";
 import { scopeBranchQuery } from "@/lib/branch";
 import { Icon } from "@/components/ui/icon";
 
+export const dynamic = "force-dynamic";
 
 const ORDER_STAGE: Record<string, { label: string; progress: number }> = {
   queued: { label: "Antre", progress: 10 },
@@ -56,11 +57,7 @@ function statusBadge(status: string) {
 
 export default async function DashboardPage() {
   const session = await lookupSession();
-
-  if (session.kind === "anonymous") {
-    redirect("/login");
-  }
-
+  if (session.kind === "anonymous") redirect("/login");
   if (session.kind === "no-profile") {
     return (
       <PendingVerification
@@ -79,16 +76,11 @@ export default async function DashboardPage() {
   }
 
   const profile = session.profile;
-
   const role = profile.role;
-  // null berarti pengguna memilih "Seluruh Cabang" lewat branch switcher.
   const branchId = scopedBranchId(profile);
   const today = todayWibIso();
-
   const supabase = await createClient();
-
-  const chatBranchId =
-    branchId ?? profile.homeBranchId ?? profile.branches[0]?.id ?? null;
+  const chatBranchId = branchId ?? profile.homeBranchId ?? profile.branches[0]?.id ?? null;
 
   if (profile.homeBranchId) {
     void (supabase as any).rpc("mark_branch_chat_delivered", {
@@ -123,21 +115,13 @@ export default async function DashboardPage() {
   const canSeeBranchCash = can(role, "cash.view_branch", profile.permissions);
   const canSeeOwnHold = can(role, "cash.view_own_hold", profile.permissions);
 
-  const [branchRes, shiftRes, attendanceRes, handoffRes, ordersRes, notifRes, holdRes] =
+  const [branchRes, shiftRes, attendanceRes, openHandoffRes, todayHandoffRes, ordersRes, notifRes, holdRes] =
     await Promise.all([
       branchId
-        ? supabase
-            .from("branches")
-            .select("branch_name, operating_open_time")
-            .eq("id", branchId)
-            .maybeSingle()
+        ? supabase.from("branches").select("branch_name, operating_open_time").eq("id", branchId).maybeSingle()
         : Promise.resolve({ data: null }),
       profile.shiftId
-        ? supabase
-            .from("shifts")
-            .select("name, start_time")
-            .eq("id", profile.shiftId)
-            .maybeSingle()
+        ? supabase.from("shifts").select("name, start_time").eq("id", profile.shiftId).maybeSingle()
         : Promise.resolve({ data: null }),
       supabase
         .from("attendance_logs")
@@ -145,8 +129,23 @@ export default async function DashboardPage() {
         .eq("profile_id", profile.id)
         .eq("date", today)
         .maybeSingle(),
-      // Handoff: semua role dengan branchId bisa melihat status/opened_at/opened_by/closed_at
-      // agar badge kasir bisa ditampilkan. Role dengan cash.view_branch mendapat field kas tambahan.
+      branchId
+        ? scopeBranchQuery(
+            supabase
+              .from("shift_handoffs")
+              .select(
+                canSeeBranchCash
+                  ? "opening_cash, expected_cash, actual_cash, status, opened_at, opened_by, closed_at"
+                  : "status, opened_at, opened_by, closed_at"
+              ),
+            branchId,
+            "shift_handoffs",
+          )
+            .eq("status", "open")
+            .order("opened_at", { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
       branchId
         ? scopeBranchQuery(
             supabase
@@ -185,17 +184,12 @@ export default async function DashboardPage() {
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle(),
-      canSeeOwnHold
-        ? supabase.rpc("my_cash_hold_today")
-        : Promise.resolve({ data: null }),
+      canSeeOwnHold ? supabase.rpc("my_cash_hold_today") : Promise.resolve({ data: null }),
     ]);
 
   const branch = branchRes.data;
-  const shift = shiftRes.data;
   const attendance = attendanceRes.data;
-
-  // Untuk badge: semua role yang punya branchId bisa lihat status
-  const handoffRaw = handoffRes.data as {
+  const handoffRaw = (openHandoffRes.data ?? todayHandoffRes.data) as {
     status?: string | null;
     opened_at?: string | null;
     opened_by?: string | null;
@@ -205,7 +199,6 @@ export default async function DashboardPage() {
     actual_cash?: number | null;
   } | null;
 
-  // Untuk kartu kas shift (hanya canSeeBranchCash):
   const handoff = canSeeBranchCash ? handoffRaw : null;
 
   let handoffOpenerName: string | null = null;
@@ -219,36 +212,15 @@ export default async function DashboardPage() {
   }
   const activeOrders = ordersRes.data ?? [];
   const note = notifRes.data;
-  const myHold = (Array.isArray(holdRes.data) ? holdRes.data[0] : holdRes.data) as
-    | MyCashHold
-    | null;
+  const myHold = (Array.isArray(holdRes.data) ? holdRes.data[0] : holdRes.data) as MyCashHold | null;
 
-    const inProgress = activeOrders.filter((o) => o.status === "in_progress");
+  const inProgress = activeOrders.filter((o) => o.status === "in_progress");
   const queued = activeOrders.filter((o) => o.status === "queued");
   const qcReview = activeOrders.filter((o) => o.status === "qc_review");
-
-  /*
-   * Kartu order aktif memakai urutan stages: sedang dikerjakan lebih dulu,
-   * lalu antrean, lalu QC.
-   *
-   * Sebelumnya QC tidak pernah dipakai sebagai calon kartu. Padahal kartu
-   * penghitung menampilkan "1 QC", jadi order itu ada di daftar tetapi tidak
-   * pernah muncul sebagai kartu, dan tidak ada satupun tautan untuk
-   * membukanya. Urutan sekarang mencakup ketiganya sehingga kartu selalu
-   * muncul selama masih ada order yang belum selesai.
-   */
   const liveOrder = inProgress[0] ?? queued[0] ?? qcReview[0] ?? null;
 
   let liveAssignee: string | null = null;
   if (liveOrder) {
-    /*
-     * Nama petugas ikut terambil bersama order, jadi tidak perlu kueri kedua
-     * yang harus menunggu daftar order selesai lebih dulu.
-     *
-     * Bentuk balasannya bisa objek (relasi banyak-ke-satu) atau array berisi
-     * satu baris, tergantung bagaimana PostgREST menyimpulkan relasinya, jadi
-     * keduanya ditangani.
-     */
     const mentah = (liveOrder as unknown as {
       petugas?: { full_name: string | null }[] | { full_name: string | null } | null;
     }).petugas;
@@ -257,15 +229,9 @@ export default async function DashboardPage() {
   }
 
   const badge = statusBadge(attendance?.status ?? "");
-  const clockInTime = attendance?.clock_in
-    ? formatTimeWib(attendance.clock_in)
-    : null;
-
+  const clockInTime = attendance?.clock_in ? formatTimeWib(attendance.clock_in) : null;
   const openedTime = (branch?.operating_open_time ?? "07:30:00").slice(0, 5);
-
-// Jam dikirim dari server supaya render pertama sama persis dengan HTML hasil
-// render server. Setelah itu LiveClock yang memperbaruinya setiap detik.
-const jamSekarang = wibNow();
+  const jamSekarang = wibNow();
   const quickActions = quickActionsFor(role, profile.permissions);
 
   const heldTotal = Number(myHold?.held_total ?? 0);
@@ -275,8 +241,6 @@ const jamSekarang = wibNow();
   const unpaidCount = Number(myHold?.unpaid_count ?? 0);
   const unpaidTotal = Number(myHold?.unpaid_total ?? 0);
 
-  // Padding bawah memperhitungkan bilah navigasi dan safe area iPhone,
-  // supaya kartu terakhir tidak tertutup menu.
   return (
       <div className="flex flex-col w-full pb-nav-plain lg:pb-8 min-h-screen">
       <DashboardHeader
@@ -311,14 +275,10 @@ const jamSekarang = wibNow();
             <div className="flex flex-col">
               <h2 className="font-metric-display text-metric-display text-white tracking-tight leading-none tabular-nums">
                 <LiveClock jamAwal={jamSekarang.timeLabel} />{" "}
-                <span className="font-headline-2 text-headline-2 text-white/80 font-normal">
-                  WIB
-                </span>
+                <span className="font-headline-2 text-headline-2 text-white/80 font-normal">WIB</span>
               </h2>
               <p className="font-caption text-caption text-white/80 mt-1 tabular-nums">
-                {clockInTime
-                  ? `Absen masuk tercatat ${clockInTime}`
-                  : "Belum absen hari ini"}
+                {clockInTime ? `Absen masuk tercatat ${clockInTime}` : "Belum absen hari ini"}
               </p>
             </div>
             <div className="pt-1">
@@ -346,13 +306,9 @@ const jamSekarang = wibNow();
                 <Icon name="payments" className="text-[22px]" />
               </div>
               <div>
-                <span className="font-caption text-caption text-text-secondary line-clamp-1">
-                  Kas Shift
-                </span>
+                <span className="font-caption text-caption text-text-secondary line-clamp-1">Kas Shift</span>
                 <div className="font-headline-1 text-headline-1 text-text-primary mt-0.5 tracking-tight tabular-nums">
-                  {handoff?.opening_cash != null
-                    ? formatRupiahShort(handoff.opening_cash)
-                    : "Belum ada"}
+                  {handoff?.opening_cash != null ? formatRupiahShort(handoff.opening_cash) : "Belum ada"}
                 </div>
               </div>
             </div>
@@ -360,9 +316,7 @@ const jamSekarang = wibNow();
               <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-warning-surface text-warning-text w-full">
                 <Icon name={handoff?.status === "closed" ? "task_alt" : "pending"} className="text-[13px] shrink-0" />
                 <span className="font-micro-badge text-micro-badge truncate">
-                  {handoff?.status === "closed"
-                    ? "Shift Ditutup"
-                    : "Shift Berjalan"}
+                  {handoff?.status === "closed" ? "Shift Ditutup" : "Shift Berjalan"}
                 </span>
               </div>
             </div>
@@ -374,9 +328,7 @@ const jamSekarang = wibNow();
                 <Icon name="savings" className="text-[22px]" />
               </div>
               <div>
-                <span className="font-caption text-caption text-text-secondary line-clamp-1">
-                  Kas di Tangan
-                </span>
+                <span className="font-caption text-caption text-text-secondary line-clamp-1">Kas di Tangan</span>
                 <div className="font-headline-1 text-headline-1 text-text-primary mt-0.5 tracking-tight tabular-nums">
                   {heldTotal > 0 ? formatRupiahShort(heldTotal) : "Rp 0"}
                 </div>
@@ -385,15 +337,11 @@ const jamSekarang = wibNow();
             <div className="mt-3 pt-2 flex flex-col gap-1">
               <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-brand-50 text-brand-700 w-full">
                 <Icon name="account_balance_wallet" className="text-[13px] shrink-0" />
-                <span className="font-micro-badge text-micro-badge truncate tabular-nums">
-                  Tunai {formatRupiahShort(heldCash)}
-                </span>
+                <span className="font-micro-badge text-micro-badge truncate tabular-nums">Tunai {formatRupiahShort(heldCash)}</span>
               </div>
               <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-surface-variant text-text-secondary w-full">
                 <Icon name="qr_code_scanner" className="text-[13px] shrink-0" />
-                <span className="font-micro-badge text-micro-badge truncate tabular-nums">
-                  QRIS/Transfer {formatRupiahShort(heldDigital)}
-                </span>
+                <span className="font-micro-badge text-micro-badge truncate tabular-nums">QRIS/Transfer {formatRupiahShort(heldDigital)}</span>
               </div>
             </div>
           </section>
@@ -405,14 +353,10 @@ const jamSekarang = wibNow();
               <Icon name="garage" className="text-[22px]" />
             </div>
             <div>
-              <span className="font-caption text-caption text-text-secondary line-clamp-1">
-                Order Dikerjakan
-              </span>
+              <span className="font-caption text-caption text-text-secondary line-clamp-1">Order Dikerjakan</span>
               <div className="font-headline-1 text-headline-1 text-text-primary mt-0.5 tracking-tight flex items-baseline gap-1 tabular-nums">
                 {inProgress.length}
-                <span className="font-caption text-caption text-text-muted">
-                  Unit
-                </span>
+                <span className="font-caption text-caption text-text-muted">Unit</span>
               </div>
             </div>
           </div>
@@ -426,15 +370,12 @@ const jamSekarang = wibNow();
           </div>
         </section>
 
-        {/* Status Kasir */}
         {branchId && (
           <section className="col-span-2 lg:col-span-4 rounded-[10px] p-4 bg-surface border border-border-subtle shadow-subtle flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div
                 className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                  handoffRaw?.status === "open"
-                    ? "bg-success-base"
-                    : "bg-border-strong"
+                  handoffRaw?.status === "open" ? "bg-success-base" : "bg-border-strong"
                 }`}
               />
               <div className="flex flex-col gap-0.5">
@@ -456,11 +397,11 @@ const jamSekarang = wibNow();
             </div>
             {can(role, "cash.shift_manage", profile.permissions) && (
               <Link
-                href="/shift"
+                href="/pos"
                 className="shrink-0 min-h-[44px] px-4 rounded-[8px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary font-caption text-caption flex items-center gap-1.5 transition-colors duration-150"
               >
                 <Icon name="point_of_sale" className="text-[16px]" />
-                {handoffRaw?.status === "open" ? "Tutup Kasir" : "Buka Kasir"}
+                {handoffRaw?.status === "open" ? "POS / Tutup Kasir" : "Buka Kasir"}
               </Link>
             )}
           </section>
@@ -486,12 +427,8 @@ const jamSekarang = wibNow();
         <section className="col-span-2 rounded-[10px] p-4 bg-surface border border-border-subtle shadow-subtle">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <h3 className="font-headline-2 text-headline-2 text-text-primary leading-tight">
-                Aksi Cepat
-              </h3>
-              <p className="font-caption text-caption text-text-muted">
-                Menu utama untuk {roleLabel(role)}
-              </p>
+              <h3 className="font-headline-2 text-headline-2 text-text-primary leading-tight">Aksi Cepat</h3>
+              <p className="font-caption text-caption text-text-muted">Menu utama untuk {roleLabel(role)}</p>
             </div>
           </div>
           <div className="grid grid-cols-4 gap-2">
@@ -507,9 +444,7 @@ const jamSekarang = wibNow();
                   <div className="w-10 h-10 rounded-[8px] flex items-center justify-center bg-brand-50 text-primary">
                     <Icon name={action.icon} className="text-[20px]" />
                   </div>
-                  <span className="font-micro-badge text-micro-badge text-text-primary leading-tight line-clamp-1">
-                    {action.label}
-                  </span>
+                  <span className="font-micro-badge text-micro-badge text-text-primary leading-tight line-clamp-1">{action.label}</span>
                 </button>
               ) : (
                 <Link
@@ -519,24 +454,19 @@ const jamSekarang = wibNow();
                 >
                   <div
                     className={`w-10 h-10 rounded-[8px] flex items-center justify-center ${
-                      action.primary
-                        ? "bg-primary text-white"
-                        : "bg-brand-50 text-primary border border-brand-200"
+                      action.primary ? "bg-primary text-white" : "bg-brand-50 text-primary border border-brand-200"
                     }`}
                   >
                     <Icon name={action.icon} className="text-[20px]" />
                   </div>
-                  <span className="font-micro-badge text-micro-badge text-text-primary leading-tight line-clamp-1">
-                    {action.label}
-                  </span>
+                  <span className="font-micro-badge text-micro-badge text-text-primary leading-tight line-clamp-1">{action.label}</span>
                 </Link>
               ),
             )}
           </div>
           {heldCount > 0 ? (
             <p className="mt-3 font-caption text-caption text-text-muted">
-              Anda memegang {heldCount} pembayaran hari ini. Serahkan ke Admin
-              Kasir saat shift dibuka.
+              Anda memegang {heldCount} pembayaran hari ini. Serahkan ke Admin Kasir saat shift dibuka.
             </p>
           ) : null}
         </section>
@@ -554,9 +484,7 @@ const jamSekarang = wibNow();
                   {ORDER_STAGE[liveOrder.status]?.label ?? "Order Aktif"}
                 </span>
               </div>
-              <span className="font-caption text-caption text-primary font-medium font-mono">
-                {liveOrder.order_number}
-              </span>
+              <span className="font-caption text-caption text-primary font-medium font-mono">{liveOrder.order_number}</span>
             </div>
             <div className="flex gap-3 items-center">
               <div className="w-14 h-14 rounded-[8px] bg-surface-variant flex items-center justify-center shrink-0 text-primary">
@@ -564,24 +492,15 @@ const jamSekarang = wibNow();
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-1">
-                  <h4 className="font-body-bold text-body-bold text-text-primary truncate">
-                    {liveOrder.vehicle_model ?? "Kendaraan"}
-                  </h4>
+                  <h4 className="font-body-bold text-body-bold text-text-primary truncate">{liveOrder.vehicle_model ?? "Kendaraan"}</h4>
                   <span className="font-micro-badge text-micro-badge px-2 py-0.5 rounded-[6px] bg-surface-variant border border-border-subtle text-text-secondary font-mono shrink-0">
                     {liveOrder.license_plate}
                   </span>
                 </div>
-                <p className="font-caption text-caption text-primary mt-0.5 truncate">
-                  {liveOrder.service_package ?? "Paket layanan"}
-                </p>
+                <p className="font-caption text-caption text-primary mt-0.5 truncate">{liveOrder.service_package ?? "Paket layanan"}</p>
                 <div className="mt-2 flex items-center gap-2">
                   <div className="w-full bg-surface-variant rounded-[4px] h-2 overflow-hidden">
-                    <div
-                      className="bg-primary h-2 rounded-[4px]"
-                      style={{
-                        width: `${ORDER_STAGE[liveOrder.status]?.progress ?? 0}%`,
-                      }}
-                    />
+                    <div className="bg-primary h-2 rounded-[4px]" style={{ width: `${ORDER_STAGE[liveOrder.status]?.progress ?? 0}%` }} />
                   </div>
                   <span className="font-micro-badge text-micro-badge text-text-muted shrink-0 tabular-nums">
                     {ORDER_STAGE[liveOrder.status]?.progress ?? 0}%
@@ -592,14 +511,7 @@ const jamSekarang = wibNow();
             <div className="mt-3 pt-2.5 flex items-center justify-between bg-surface-variant px-3 py-2 rounded-[8px]">
               <div className="flex items-center gap-2">
                 <div className="w-5 h-5 rounded-full bg-brand-100 text-primary flex items-center justify-center font-micro-badge text-micro-badge">
-                  {liveAssignee
-                    ? liveAssignee
-                        .split(/\s+/)
-                        .slice(0, 2)
-                        .map((p) => p[0])
-                        .join("")
-                        .toUpperCase()
-                    : "RB"}
+                  {liveAssignee ? liveAssignee.split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase() : "RB"}
                 </div>
                 <span className="font-caption text-caption text-text-secondary">
                   {liveAssignee ? `Teknisi: ${liveAssignee}` : "Belum ada teknisi"}
@@ -618,12 +530,8 @@ const jamSekarang = wibNow();
               <Icon name="campaign" className="text-[18px]" />
             </div>
             <div className="flex-1 min-w-0">
-              <span className="font-caption text-caption text-text-primary font-semibold block">
-                {note.title}
-              </span>
-              <p className="font-caption text-caption text-text-secondary mt-0.5 line-clamp-2">
-                {note.body}
-              </p>
+              <span className="font-caption text-caption text-text-primary font-semibold block">{note.title}</span>
+              <p className="font-caption text-caption text-text-secondary mt-0.5 line-clamp-2">{note.body}</p>
             </div>
           </section>
         )}

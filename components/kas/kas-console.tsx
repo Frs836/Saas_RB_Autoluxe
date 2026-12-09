@@ -9,6 +9,7 @@ import { useSingleFlight } from "@/lib/use-single-flight";
 import { Modal } from '@/components/ui/modal';
 import { Icon } from "@/components/ui/icon";
 import { notifyOrderPaymentAction } from "@/app/actions/order-status";
+import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 
 
 type PettyCashRow = {
@@ -790,9 +791,47 @@ export function KasConsole({
         )}
 
         <section className="clay-card flex flex-col gap-space-md p-space-lg">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="font-headline-2 text-headline-2 text-text-primary">Riwayat Petty Cash</h2>
-            <span className="font-caption text-caption text-text-muted">{pettyCash.length} transaksi</span>
+            <div className="flex items-center gap-2">
+              <span className="font-caption text-caption text-text-muted">{pettyCash.length} transaksi</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  const XLSX = await import("xlsx");
+                  const wb = XLSX.utils.book_new();
+                  const pettySheet = [
+                    ["Tanggal", "Kategori", "Keterangan", "Metode", "Nominal"],
+                    ...pettyCash.map((r) => [
+                      new Date(r.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }),
+                      r.category,
+                      r.description ?? "",
+                      r.paymentMethod,
+                      r.amount,
+                    ]),
+                  ];
+                  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pettySheet), "Petty Cash");
+                  const depositSheet = [
+                    ["Tanggal", "Metode", "Status", "Penyetor", "Penerima", "Nominal", "Catatan"],
+                    ...ownerDeposits.map((d) => [
+                      d.depositDate,
+                      d.method,
+                      d.status,
+                      d.depositorName ?? "-",
+                      d.receiverName ?? "-",
+                      d.amount,
+                      d.notes ?? "",
+                    ]),
+                  ];
+                  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(depositSheet), "Setoran Owner");
+                  await exportWorkbookXlsx(XLSX, wb, `Kas-Cabang-${new Date().toISOString().slice(0, 10)}.xlsx`);
+                }}
+                className="h-8 px-2.5 rounded-[8px] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 font-caption text-caption font-semibold flex items-center gap-1"
+              >
+                <Icon name="download" className="text-[15px]" />
+                Excel
+              </button>
+            </div>
           </div>
           <div className="flex flex-col gap-space-sm">
             {pettyCash.length === 0 ? (

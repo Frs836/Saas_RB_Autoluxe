@@ -351,7 +351,7 @@ export function CancelOrderModal({
               className="w-4 h-4 mt-0.5 shrink-0"
             />
             <span className="font-caption text-caption text-warning-text">
-              Catat pengembalian dana (Refund) <b>{formatRupiah(paidAmt)}</b> ({PAYMENT_LABELS[order.payment_method ?? "cash"] ?? "Tunai"}) di Arus Kas.
+              Kembalikan dana ke pelanggan (Refund) <b>{formatRupiah(paidAmt)}</b> ({PAYMENT_LABELS[order.payment_method ?? "cash"] ?? "Tunai"}). <i>Matikan jika batal karena salah input dan uang belum/tidak dikembalikan.</i>
             </span>
           </label>
         ) : null}

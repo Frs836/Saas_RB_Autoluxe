@@ -176,6 +176,54 @@ export async function maintainerMasterWipeAction(params: {
   }
 }
 
+/** 7. Hapus Permanen 1 Order (khusus Maintainer / izin order.delete_permanent) */
+export async function maintainerDeleteSingleOrderAction(params: {
+  orderId: string;
+  reason?: string;
+}): Promise<ActionResult> {
+  try {
+    const session = await getSessionProfile();
+    if (!session) return { ok: false, message: "Sesi tidak valid." };
+    if (!canSession(session, "order.delete_permanent") && session.role !== "maintainer") {
+      return { ok: false, message: "Hanya Maintainer yang dapat menghapus permanen order." };
+    }
+    const supabase = await createClient();
+    const { data, error } = await (supabase as any).rpc("maintainer_delete_single_order", {
+      p_order_id: params.orderId,
+      p_reason: params.reason ?? "Dihapus permanen oleh Maintainer",
+    });
+    if (error) return { ok: false, message: error.message };
+    revalidateAllAppPaths();
+    return { ok: true, data };
+  } catch (err: any) {
+    return { ok: false, message: err?.message || "Gagal menghapus order." };
+  }
+}
+
+/** 8. Hapus Permanen 1 Transaksi Arus Kas (khusus Maintainer / izin order.delete_permanent) */
+export async function maintainerDeleteSingleCashFlowAction(params: {
+  cashFlowId: string;
+  reason?: string;
+}): Promise<ActionResult> {
+  try {
+    const session = await getSessionProfile();
+    if (!session) return { ok: false, message: "Sesi tidak valid." };
+    if (!canSession(session, "order.delete_permanent") && session.role !== "maintainer") {
+      return { ok: false, message: "Hanya Maintainer yang dapat menghapus transaksi kas." };
+    }
+    const supabase = await createClient();
+    const { data, error } = await (supabase as any).rpc("maintainer_delete_single_cash_flow", {
+      p_cash_flow_id: params.cashFlowId,
+      p_reason: params.reason ?? "Dihapus permanen oleh Maintainer",
+    });
+    if (error) return { ok: false, message: error.message };
+    revalidateAllAppPaths();
+    return { ok: true, data };
+  } catch (err: any) {
+    return { ok: false, message: err?.message || "Gagal menghapus transaksi kas." };
+  }
+}
+
 export type BenchmarkResult = {
   server_timestamp: string;
   server_to_db_latency_ms: number;

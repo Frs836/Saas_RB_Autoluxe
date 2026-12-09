@@ -17,6 +17,8 @@ import { lookupSession, scopedBranchId } from "@/lib/rbac-guard";
 import { scopeBranchQuery } from "@/lib/branch";
 import { Icon } from "@/components/ui/icon";
 
+export const dynamic = "force-dynamic";
+
 
 const ORDER_STAGE: Record<string, { label: string; progress: number }> = {
   queued: { label: "Antre", progress: 10 },
@@ -123,7 +125,7 @@ export default async function DashboardPage() {
   const canSeeBranchCash = can(role, "cash.view_branch", profile.permissions);
   const canSeeOwnHold = can(role, "cash.view_own_hold", profile.permissions);
 
-  const [branchRes, shiftRes, attendanceRes, handoffRes, ordersRes, notifRes, holdRes] =
+  const [branchRes, shiftRes, attendanceRes, openHandoffRes, todayHandoffRes, ordersRes, notifRes, holdRes] =
     await Promise.all([
       branchId
         ? supabase
@@ -145,8 +147,25 @@ export default async function DashboardPage() {
         .eq("profile_id", profile.id)
         .eq("date", today)
         .maybeSingle(),
-      // Handoff: semua role dengan branchId bisa melihat status/opened_at/opened_by/closed_at
-      // agar badge kasir bisa ditampilkan. Role dengan cash.view_branch mendapat field kas tambahan.
+      // Prioritaskan shift yang sedang 'open' (lintas hari tetap terdeteksi sebagai Kasir Sedang Buka)
+      branchId
+        ? scopeBranchQuery(
+            supabase
+              .from("shift_handoffs")
+              .select(
+                canSeeBranchCash
+                  ? "opening_cash, expected_cash, actual_cash, status, opened_at, opened_by, closed_at"
+                  : "status, opened_at, opened_by, closed_at"
+              ),
+            branchId,
+            "shift_handoffs",
+          )
+            .eq("status", "open")
+            .order("opened_at", { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+      // Fallback: shift terakhir hari ini jika tidak ada yang open
       branchId
         ? scopeBranchQuery(
             supabase
@@ -195,7 +214,7 @@ export default async function DashboardPage() {
   const attendance = attendanceRes.data;
 
   // Untuk badge: semua role yang punya branchId bisa lihat status
-  const handoffRaw = handoffRes.data as {
+  const handoffRaw = (openHandoffRes.data ?? todayHandoffRes.data) as {
     status?: string | null;
     opened_at?: string | null;
     opened_by?: string | null;
@@ -456,11 +475,11 @@ const jamSekarang = wibNow();
             </div>
             {can(role, "cash.shift_manage", profile.permissions) && (
               <Link
-                href="/shift"
+                href="/pos"
                 className="shrink-0 min-h-[44px] px-4 rounded-[8px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary font-caption text-caption flex items-center gap-1.5 transition-colors duration-150"
               >
                 <Icon name="point_of_sale" className="text-[16px]" />
-                {handoffRaw?.status === "open" ? "Tutup Kasir" : "Buka Kasir"}
+                {handoffRaw?.status === "open" ? "POS / Tutup Kasir" : "Buka Kasir"}
               </Link>
             )}
           </section>

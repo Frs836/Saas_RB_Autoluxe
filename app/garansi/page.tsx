@@ -110,10 +110,10 @@ export default async function GaransiPage({
   const { data: claims } = orderIds.length
     ? await supabase
         .from("warranty_claims")
-        .select("order_id, claim_date, status, problem_description")
+        .select("id, order_id, claim_date, status, problem_description, resolution_note")
         .in("order_id", orderIds)
         .order("claim_date", { ascending: false })
-    : { data: [] as { order_id: string; claim_date: string; status: string; problem_description: string }[] };
+    : { data: [] as { id: string; order_id: string; claim_date: string; status: string; problem_description: string; resolution_note: string | null }[] };
 
   return (
     <div className="flex flex-col w-full min-h-screen pb-nav-plain lg:pb-8">
@@ -146,10 +146,12 @@ export default async function GaransiPage({
             status: w.status as string,
           }))}
           claims={(claims ?? []).map((c) => ({
+            id: c.id as string,
             orderId: c.order_id as string,
             claimDate: c.claim_date as string,
             status: c.status as string,
             problemDescription: c.problem_description as string,
+            resolutionNote: (c.resolution_note as string | null) ?? null,
           }))}
         />
       </main>

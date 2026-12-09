@@ -25,10 +25,12 @@ type Warranty = {
 };
 
 type ExistingClaim = {
+  id: string;
   orderId: string;
   claimDate: string;
   status: string;
   problemDescription: string;
+  resolutionNote?: string | null;
 };
 
 const CLAIM_STATUS_STYLE: Record<string, string> = {
@@ -60,6 +62,7 @@ export function GaransiConsole({
   const [selectedOrderId, setSelectedOrderId] = useState<string>("");
   const [problem, setProblem] = useState("");
   const [loading, setLoading] = useState(false);
+  const [decidingId, setDecidingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -152,6 +155,51 @@ export function GaransiConsole({
       }
     },
     [problem, router, selectedOrderId],
+  );
+
+  const handleDecideClaim = useCallback(
+    async (claimId: string, decision: "approved" | "rejected") => {
+      const promptMsg =
+        decision === "approved"
+          ? "Catatan penanganan / jadwal pengerjaan ulang (opsional):"
+          : "Alasan penolakan klaim garansi (wajib min. 5 karakter):";
+      const note = window.prompt(
+        promptMsg,
+        decision === "approved" ? "Disetujui untuk perbaikan/recoat sesuai garansi" : "",
+      );
+      if (note === null) return;
+      if (decision === "rejected" && note.trim().length < 5) {
+        setError("Alasan penolakan wajib diisi minimal 5 karakter.");
+        return;
+      }
+
+      setDecidingId(claimId);
+      setError(null);
+      setSuccess(null);
+      try {
+        const supabase = createClient();
+        const { error: rpcError } = await (supabase as any).rpc("decide_warranty_claim", {
+          p_claim_id: claimId,
+          p_decision: decision,
+          p_resolution_note: note.trim() || null,
+        });
+        if (rpcError) {
+          setError(rpcError.message);
+          return;
+        }
+        setSuccess(
+          decision === "approved"
+            ? "Klaim garansi disetujui."
+            : "Klaim garansi ditolak.",
+        );
+        router.refresh();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Gagal memproses klaim.");
+      } finally {
+        setDecidingId(null);
+      }
+    },
+    [router],
   );
 
   return (
@@ -315,7 +363,7 @@ export function GaransiConsole({
             ) : (
               claims.map((claim) => (
                 <div
-                  key={`${claim.orderId}-${claim.claimDate}`}
+                  key={claim.id}
                   className="flex flex-col gap-space-xs py-3 border-b border-border last:border-b-0"
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -332,9 +380,36 @@ export function GaransiConsole({
                   <p className="font-caption text-caption text-text-secondary">
                     {claim.problemDescription}
                   </p>
-                  <p className="font-caption text-caption text-text-muted">
-                    Diajukan {formatDateWib(claim.claimDate)}
-                  </p>
+                  {claim.resolutionNote ? (
+                    <p className="font-caption text-caption text-text-primary bg-surface-container-low rounded-[6px] px-2.5 py-1.5">
+                      Catatan: {claim.resolutionNote}
+                    </p>
+                  ) : null}
+                  <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+                    <p className="font-caption text-caption text-text-muted">
+                      Diajukan {formatDateWib(claim.claimDate)}
+                    </p>
+                    {canManage && claim.status === "pending" && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={decidingId === claim.id}
+                          onClick={() => handleDecideClaim(claim.id, "approved")}
+                          className="h-8 px-3 rounded-[6px] bg-emerald-600 hover:bg-emerald-700 text-white font-caption text-caption font-semibold disabled:opacity-50"
+                        >
+                          Setujui
+                        </button>
+                        <button
+                          type="button"
+                          disabled={decidingId === claim.id}
+                          onClick={() => handleDecideClaim(claim.id, "rejected")}
+                          className="h-8 px-3 rounded-[6px] bg-danger-surface border border-red-200 text-danger-text font-caption text-caption font-semibold disabled:opacity-50"
+                        >
+                          Tolak
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               ))
             )}

@@ -263,20 +263,62 @@ export function UnifiedFinanceView({
     }
   }
 
-  const dayRecord = useMemo(() => {
-    if (mode !== "daily") return null;
-    return (report?.daily_breakdown ?? []).find((d) => d.date === selectedDay) ?? report?.daily_breakdown?.[0] ?? null;
+  const availableShifts = useMemo(() => {
+    const map = new Map<string, ShiftBreakdown & { date: string }>();
+    const days =
+      mode === "daily"
+        ? (report?.daily_breakdown ?? []).filter((d) => d.date === selectedDay)
+        : (report?.daily_breakdown ?? []);
+    const sourceDays =
+      mode === "daily" && days.length === 0 && (report?.daily_breakdown?.length ?? 0) > 0
+        ? [report!.daily_breakdown![0]]
+        : days;
+
+    for (const day of sourceDays) {
+      for (const sh of day.shifts ?? []) {
+        const existing = map.get(sh.group_key);
+        if (!existing) {
+          map.set(sh.group_key, {
+            ...sh,
+            date: day.date,
+            transactions: [...(sh.transactions ?? [])],
+          });
+        } else {
+          existing.masuk += sh.masuk;
+          existing.keluar += sh.keluar;
+          existing.refund_keluar = (existing.refund_keluar ?? 0) + (sh.refund_keluar ?? 0);
+          existing.net += sh.net;
+          existing.cash_in += sh.cash_in;
+          existing.cash_out += sh.cash_out;
+          existing.qris_in += sh.qris_in;
+          existing.qris_out += sh.qris_out;
+          existing.transfer_in += sh.transfer_in;
+          existing.transfer_out += sh.transfer_out;
+          existing.transactions = [...(existing.transactions ?? []), ...(sh.transactions ?? [])].sort(
+            (a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")),
+          );
+        }
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.status === "outside" && b.status !== "outside") return 1;
+      if (b.status === "outside" && a.status !== "outside") return -1;
+      const ta = a.opened_at ? new Date(a.opened_at).getTime() : 0;
+      const tb = b.opened_at ? new Date(b.opened_at).getTime() : 0;
+      return tb - ta;
+    });
   }, [mode, report, selectedDay]);
 
-  const availableShifts = useMemo(() => dayRecord?.shifts ?? [], [dayRecord]);
+  const supportsShiftAudit = mode === "daily" || mode === "weekly" || mode === "monthly";
 
   const activeShiftObj = useMemo(() => {
-    if (selectedShiftKey === "all") return null;
+    if (!supportsShiftAudit || selectedShiftKey === "all") return null;
     return availableShifts.find((s) => s.group_key === selectedShiftKey) ?? null;
-  }, [availableShifts, selectedShiftKey]);
+  }, [supportsShiftAudit, availableShifts, selectedShiftKey]);
 
   const displayedDailyMetrics = useMemo(() => {
-    if (mode === "daily" && activeShiftObj) {
+    if (supportsShiftAudit && activeShiftObj) {
       return {
         masuk: activeShiftObj.masuk,
         keluar: activeShiftObj.keluar,
@@ -300,7 +342,7 @@ export function UnifiedFinanceView({
       transferIn: getM("bank_transfer"),
       transactions: report?.transactions ?? [],
     };
-  }, [mode, activeShiftObj, report]);
+  }, [supportsShiftAudit, activeShiftObj, report]);
 
   const filteredTransactions = useMemo(() => {
     const txs = displayedDailyMetrics.transactions ?? [];
@@ -416,7 +458,7 @@ export function UnifiedFinanceView({
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(dailySheet), "Rekap Harian");
 
     const shiftRows: (string | number)[][] = [
-      ["Tanggal", "Shift", "Kasir", "Jam Buka", "Jam Tutup", "Tunai Masuk", "QRIS Masuk", "Transfer Masuk", "Total Masuk", "Keluar Ops", "Refund", "Net"],
+      ["Tanggal", "Shift", "Kasir", "Jam Buka", "Jam Tutup", "Kas Awal", "Tunai Masuk", "QRIS Masuk", "Transfer Masuk", "Total Masuk", "Keluar Ops", "Refund", "Net", "Ekspektasi Tunai", "Kas Fisik", "Selisih"],
     ];
     for (const day of report.daily_breakdown ?? []) {
       for (const sh of day.shifts ?? []) {
@@ -426,6 +468,7 @@ export function UnifiedFinanceView({
           sh.cashier_name,
           sh.opened_at ? formatTimeWib(sh.opened_at) : "-",
           sh.closed_at ? formatTimeWib(sh.closed_at) : (sh.status === "open" ? "Aktif" : "-"),
+          sh.opening_cash,
           sh.cash_in,
           sh.qris_in,
           sh.transfer_in,
@@ -433,6 +476,9 @@ export function UnifiedFinanceView({
           sh.keluar,
           sh.refund_keluar ?? 0,
           sh.net,
+          sh.expected_cash ?? "",
+          sh.actual_cash ?? "",
+          sh.difference ?? "",
         ]);
       }
     }
@@ -522,41 +568,20 @@ export function UnifiedFinanceView({
         {/* Kontrol filter sesuai mode */}
         <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-border-subtle">
           {mode === "daily" && (
-            <>
-              <label className="flex items-center gap-2">
-                <span className="font-caption text-caption text-text-muted">Tanggal:</span>
-                <input
-                  type="date"
-                  value={selectedDay}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (!val) return;
-                    setSelectedDay(val);
-                    loadPeriod(val, val);
-                  }}
-                  className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none"
-                />
-              </label>
-              <label className="flex items-center gap-2 flex-1 min-w-[220px]">
-                <span className="font-caption text-caption text-text-muted shrink-0">Pilih Shift:</span>
-                <select
-                  value={selectedShiftKey}
-                  onChange={(e) => setSelectedShiftKey(e.target.value)}
-                  className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-[13px] text-text-primary outline-none flex-1"
-                >
-                  <option value="all">Semua Shift ({availableShifts.length})</option>
-                  {availableShifts.map((sh) => {
-                    const openStr = sh.opened_at ? `${formatTimeWib(sh.opened_at)}` : "-";
-                    const closeStr = sh.closed_at ? `${formatTimeWib(sh.closed_at)}` : sh.status === "open" ? "Aktif" : "-";
-                    return (
-                      <option key={sh.group_key} value={sh.group_key}>
-                        {sh.shift_name} — {sh.cashier_name} ({sh.status === "outside" ? "Kas Titipan" : `${openStr} - ${closeStr} WIB`})
-                      </option>
-                    );
-                  })}
-                </select>
-              </label>
-            </>
+            <label className="flex items-center gap-2">
+              <span className="font-caption text-caption text-text-muted">Tanggal:</span>
+              <input
+                type="date"
+                value={selectedDay}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) return;
+                  setSelectedDay(val);
+                  loadPeriod(val, val);
+                }}
+                className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none"
+              />
+            </label>
           )}
           {mode === "monthly" && (
             <label className="flex items-center gap-2">
@@ -579,6 +604,28 @@ export function UnifiedFinanceView({
             <span className="font-caption text-caption text-text-secondary">
               Periode: <b>{fmtDateId(from)}</b> s/d <b>{fmtDateId(to)}</b>
             </span>
+          )}
+          {supportsShiftAudit && (
+            <label className="flex items-center gap-2 flex-1 min-w-[230px]">
+              <span className="font-caption text-caption text-text-muted shrink-0">Audit Shift:</span>
+              <select
+                value={selectedShiftKey}
+                onChange={(e) => setSelectedShiftKey(e.target.value)}
+                className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-[13px] text-text-primary outline-none flex-1"
+              >
+                <option value="all">Semua Shift — Global Time ({availableShifts.length})</option>
+                {availableShifts.map((sh) => {
+                  const openStr = sh.opened_at ? `${formatTimeWib(sh.opened_at)}` : "-";
+                  const closeStr = sh.closed_at ? `${formatTimeWib(sh.closed_at)}` : sh.status === "open" ? "Aktif" : "-";
+                  const prefix = mode === "daily" ? "" : `${fmtDateId(sh.date)} • `;
+                  return (
+                    <option key={sh.group_key} value={sh.group_key}>
+                      {prefix}{sh.shift_name} — {sh.cashier_name} ({sh.status === "outside" ? "Kas Titipan" : `${openStr} - ${closeStr} WIB`})
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
           )}
           {pending && (
             <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin ml-auto" />
@@ -604,9 +651,9 @@ export function UnifiedFinanceView({
         <div className="lg:col-span-2 rounded-[10px] p-5 primary-gradient text-white clay-glow flex flex-col justify-between">
           <div>
             <p className="font-caption text-caption text-white/80">
-              {mode === "daily" && activeShiftObj
-                ? `Net Shift: ${activeShiftObj.cashier_name}`
-                : "Net Kas Bersih"}
+              {supportsShiftAudit && activeShiftObj
+                ? `Net Shift (${fmtDateId(activeShiftObj.date)}): ${activeShiftObj.cashier_name}`
+                : "Net Kas Bersih (Global Time)"}
             </p>
             <p className="font-metric-display text-metric-display text-white tracking-tight leading-none mt-1 tabular-nums">
               {formatRupiah(displayedDailyMetrics.net)}
@@ -673,12 +720,12 @@ export function UnifiedFinanceView({
         </div>
       </div>
 
-      {/* Rekap Shift aktif saat mode Harian */}
-      {mode === "daily" && activeShiftObj && activeShiftObj.status !== "outside" && (
+      {/* Rekap Shift aktif saat audit shift terpilih (Harian / Mingguan / Bulanan) */}
+      {supportsShiftAudit && activeShiftObj && activeShiftObj.status !== "outside" && (
         <div className="clay-card rounded-[10px] p-4 flex flex-wrap items-center justify-between gap-3 bg-surface-container-low/60">
           <div className="text-caption">
             <p className="font-body-bold text-text-primary">
-              Rekonsiliasi Shift: {activeShiftObj.shift_name} ({activeShiftObj.cashier_name})
+              Audit Shift: {activeShiftObj.shift_name} — {activeShiftObj.cashier_name} ({fmtDateId(activeShiftObj.date)})
             </p>
             <p className="text-text-muted tabular-nums">
               Jam: {activeShiftObj.opened_at ? formatTimeWib(activeShiftObj.opened_at) : "-"} s/d{" "}
@@ -698,6 +745,76 @@ export function UnifiedFinanceView({
               </span>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Daftar Shift untuk Audit Cepat di mode Harian / Mingguan / Bulanan (Global Time) */}
+      {supportsShiftAudit && !activeShiftObj && availableShifts.length > 0 && (
+        <div className="clay-card rounded-[10px] p-4 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-headline-2 text-headline-2 text-text-primary">
+                Rekap &amp; Audit Shift ({availableShifts.length})
+              </h3>
+              <p className="font-caption text-caption text-text-muted">
+                Klik tombol Audit pada salah satu shift untuk memeriksa transaksi &amp; rekonsiliasi shift tersebut.
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-caption tabular-nums">
+              <thead>
+                <tr className="border-b border-border-subtle text-text-muted">
+                  <th className="py-2 pr-3">Tanggal / Jam</th>
+                  <th className="py-2 px-2">Kasir</th>
+                  <th className="py-2 px-2 text-right">Masuk</th>
+                  <th className="py-2 px-2 text-right">Keluar Ops</th>
+                  <th className="py-2 px-2 text-right">Selisih Kas</th>
+                  <th className="py-2 pl-2 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-subtle">
+                {availableShifts.map((sh) => {
+                  const openStr = sh.opened_at ? formatTimeWib(sh.opened_at) : "-";
+                  const closeStr = sh.closed_at ? formatTimeWib(sh.closed_at) : sh.status === "open" ? "Aktif" : "-";
+                  return (
+                    <tr key={sh.group_key}>
+                      <td className="py-2 pr-3">
+                        <span className="font-semibold text-text-primary block">{fmtDateId(sh.date)}</span>
+                        <span className="text-[11px] text-text-muted">
+                          {sh.status === "outside" ? "Luar Shift / Kas Titipan" : `${openStr} - ${closeStr} WIB`}
+                        </span>
+                      </td>
+                      <td className="py-2 px-2">
+                        <span className="font-medium text-text-primary block">{sh.cashier_name}</span>
+                        <span className="text-[11px] text-text-muted">{sh.shift_name}</span>
+                      </td>
+                      <td className="py-2 px-2 text-right text-success-text font-semibold">+{formatRupiah(sh.masuk)}</td>
+                      <td className="py-2 px-2 text-right text-danger-text">-{formatRupiah(sh.keluar)}</td>
+                      <td className="py-2 px-2 text-right">
+                        {sh.status === "closed" && sh.difference !== null ? (
+                          <span className={sh.difference === 0 ? "text-success-text font-semibold" : "text-warning-text font-bold"}>
+                            {formatRupiah(sh.difference)}
+                          </span>
+                        ) : (
+                          <span className="text-text-muted">-</span>
+                        )}
+                      </td>
+                      <td className="py-2 pl-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedShiftKey(sh.group_key)}
+                          className="px-2.5 h-8 rounded-[6px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary font-caption text-[11px] font-semibold"
+                        >
+                          Audit
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

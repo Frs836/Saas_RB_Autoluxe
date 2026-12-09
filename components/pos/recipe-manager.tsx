@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Icon } from "@/components/ui/icon";
 import { formatAngka } from "@/lib/pos";
+import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 
 export type RecipeService = {
   id: string;
@@ -442,6 +443,115 @@ export function RecipeManager({
 
   const totalBahan = rows.length + bundleRows.length;
 
+  async function handleExportExcel() {
+    const XLSX = await import("xlsx");
+    const wb = XLSX.utils.book_new();
+    const serviceById = Object.fromEntries(services.map((s) => [s.id, s]));
+
+    const recipeSheetRows: (string | number)[][] = [
+      [
+        "Nama Jasa",
+        "Jenis",
+        "Nama Bahan / Racikan",
+        "Satuan",
+        "Mobil S",
+        "Mobil M",
+        "Mobil L",
+        "Mobil XL",
+        "Motor S",
+        "Motor M",
+        "Motor L",
+        "Motor XL",
+      ],
+    ];
+
+    const hppByService = new Map<string, Record<SizeKey, number>>();
+    for (const s of services) {
+      hppByService.set(s.id, {
+        qty_s: 0,
+        qty_m: 0,
+        qty_l: 0,
+        qty_xl: 0,
+        qty_motor_s: 0,
+        qty_motor_m: 0,
+        qty_motor_l: 0,
+        qty_motor_xl: 0,
+      });
+    }
+
+    const sortedServices = [...services].sort((a, b) => a.name.localeCompare(b.name));
+    for (const svc of sortedServices) {
+      const svcRecipes = recipes
+        .filter((r) => r.service_id === svc.id)
+        .sort((a, b) => (itemById[a.item_id]?.item_name ?? "").localeCompare(itemById[b.item_id]?.item_name ?? ""));
+
+      for (const r of svcRecipes) {
+        const item = itemById[r.item_id];
+        const unitCost = Number(item?.unit_cost ?? 0);
+        const hppMap = hppByService.get(svc.id)!;
+        for (const k of ALL_SIZE_KEYS) {
+          const q = Number(r[k] ?? 0);
+          if (q > 0 && unitCost > 0) hppMap[k] += q * unitCost;
+        }
+        recipeSheetRows.push([
+          svc.name,
+          "Bahan Baku",
+          item?.item_name ?? r.item_id,
+          item?.unit ?? "",
+          ...ALL_SIZE_KEYS.map((k) => Number(r[k] ?? 0) || ""),
+        ]);
+      }
+
+      const svcBundles = bundleRecipes
+        .filter((r) => r.service_id === svc.id)
+        .sort((a, b) =>
+          (bundleById[a.bundle_item_id]?.bundle_name ?? "").localeCompare(
+            bundleById[b.bundle_item_id]?.bundle_name ?? "",
+          ),
+        );
+
+      for (const br of svcBundles) {
+        const bundle = bundleById[br.bundle_item_id];
+        const unitCost = Number(bundle?.unit_cost ?? 0);
+        const hppMap = hppByService.get(svc.id)!;
+        for (const k of ALL_SIZE_KEYS) {
+          const q = Number(br[k] ?? 0);
+          if (q > 0 && unitCost > 0) hppMap[k] += q * unitCost;
+        }
+        recipeSheetRows.push([
+          svc.name,
+          "Racikan",
+          bundle?.bundle_name ?? br.bundle_item_id,
+          bundle?.unit ?? "",
+          ...ALL_SIZE_KEYS.map((k) => Number(br[k] ?? 0) || ""),
+        ]);
+      }
+    }
+
+    const hppSheetRows: (string | number)[][] = [
+      [
+        "Nama Jasa",
+        "HPP Mobil S",
+        "HPP Mobil M",
+        "HPP Mobil L",
+        "HPP Mobil XL",
+        "HPP Motor S",
+        "HPP Motor M",
+        "HPP Motor L",
+        "HPP Motor XL",
+      ],
+      ...sortedServices.map((svc) => {
+        const m = hppByService.get(svc.id)!;
+        return [svc.name, ...ALL_SIZE_KEYS.map((k) => Math.round(m[k]))];
+      }),
+    ];
+
+    void serviceById;
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(recipeSheetRows), "Resep Semua Jasa");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(hppSheetRows), "Ringkasan Modal HPP");
+    await exportWorkbookXlsx(XLSX, wb, `Resep-Bahan-Jasa-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  }
+
   return (
     <main className="flex-1 px-gutter pt-4 pb-nav-plain lg:pb-8 flex flex-col gap-3 lg:grid lg:grid-cols-3 lg:gap-6 lg:px-6 lg:py-6 lg:items-start">
       {error ? (
@@ -453,26 +563,37 @@ export function RecipeManager({
 
       {/* Left column */}
       <div className="lg:col-span-1 flex flex-col gap-3">
-        <label className="flex flex-col gap-1.5">
-          <span className="font-body-bold text-body-bold text-text-primary">Pilih jasa</span>
-          <select
-            value={serviceId}
-            onChange={(e) => {
-              setServiceId(e.target.value);
-              setError(null);
-              setSukses(null);
-              resetForm();
-              resetBundleForm();
-            }}
-            className="h-11 px-3.5 rounded-[8px] border border-border bg-surface font-body text-body text-text-primary outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
+        <div className="flex items-end gap-2">
+          <label className="flex flex-col gap-1.5 flex-1 min-w-0">
+            <span className="font-body-bold text-body-bold text-text-primary">Pilih jasa</span>
+            <select
+              value={serviceId}
+              onChange={(e) => {
+                setServiceId(e.target.value);
+                setError(null);
+                setSukses(null);
+                resetForm();
+                resetBundleForm();
+              }}
+              className="h-11 px-3.5 rounded-[8px] border border-border bg-surface font-body text-body text-text-primary outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
+            >
+              {services.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            title="Ekspor seluruh resep bahan semua jasa ke Excel"
+            className="h-11 px-3.5 rounded-[8px] bg-emerald-600 hover:bg-emerald-700 text-white font-caption text-caption font-semibold flex items-center gap-1.5 shrink-0"
           >
-            {services.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            <Icon name="download" className="text-[18px]" />
+            Export Excel
+          </button>
+        </div>
 
         <section className="clay-card rounded-[10px] p-4 flex flex-col gap-3">
           <div className="flex items-start justify-between gap-2">

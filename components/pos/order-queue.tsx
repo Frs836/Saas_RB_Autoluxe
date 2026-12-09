@@ -19,6 +19,8 @@ import {
   startOrderWorkAction,
   cancelOrderAction,
 } from "@/app/actions/order-status";
+import { maintainerDeleteSingleOrderAction } from "@/app/actions/maintenance";
+import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 
 export type TeamMember = {
   id: string;
@@ -45,6 +47,8 @@ export type QueueOrder = {
   completed_at: string | null;
   assigned_to: string | null;
   cancellation_reason: string | null;
+  cancelled_at?: string | null;
+  cancel_stage?: string | null;
   branch_id: string | null;
   team: TeamMember[];
 };
@@ -123,6 +127,7 @@ const FILTERS = [
   { key: "qc_review",           label: "Cek QC"      },
   { key: "menunggu_pembayaran", label: "Bayar"       },
   { key: "selesai",             label: "Selesai"     },
+  { key: "cancelled",           label: "Batal"       },
 ];
 
 const STATUS_SELESAI = new Set(["completed", "menunggu_diambil", "diserahkan"]);
@@ -179,12 +184,14 @@ export function OrderQueue({
   canManage,
   canStartWork,
   canRecordPayment = false,
+  canDeletePermanent = false,
   role,
 }: {
   orders: QueueOrder[];
   canManage: boolean;
   canStartWork?: boolean;
   canRecordPayment?: boolean;
+  canDeletePermanent?: boolean;
   role: string;
 }) {
   const router = useRouter();
@@ -292,7 +299,53 @@ export function OrderQueue({
     qc_review:            dateScopedOrders.filter((o) => o.status === "qc_review").length,
     menunggu_pembayaran:  dateScopedOrders.filter((o) => o.status === "menunggu_pembayaran").length,
     selesai:              dateScopedOrders.filter((o) => STATUS_SELESAI.has(o.status)).length,
+    cancelled:            dateScopedOrders.filter((o) => o.status === "cancelled").length,
   }), [dateScopedOrders]);
+
+  async function handleExportExcel() {
+    const XLSX = await import("xlsx");
+    const rows = [
+      ["No Order", "Tanggal", "Jam WIB", "Plat Nomor", "Model", "Layanan", "Status", "Pembayaran", "Metode", "Total", "Dibayar", "Pelanggan", "Alasan Batal"],
+      ...filtered.map((o) => [
+        o.order_number,
+        formatDateWib(o.created_at),
+        formatTimeWib(o.created_at),
+        o.license_plate ?? "-",
+        o.vehicle_model ?? "-",
+        o.service_package ?? "-",
+        STATUS_META[o.status]?.label ?? o.status,
+        o.payment_state ?? "-",
+        o.payment_method ?? "-",
+        Number(o.total_price ?? 0),
+        Number(o.paid_amount ?? 0),
+        isStaff ? "Disembunyikan" : (o.customer_name ?? "-"),
+        o.cancellation_reason ?? "",
+      ]),
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "Antrean Order");
+    await exportWorkbookXlsx(XLSX, wb, `Antrean-Order-${todayKey}.xlsx`);
+  }
+
+  async function handleDeletePermanent(order: QueueOrder) {
+    const ok = window.confirm(
+      `Hapus permanen order ${order.order_number}?\nData order, arus kas, dan log terkait akan dihapus permanen (bahan baku yang belum di-restore akan dikembalikan ke stok).`,
+    );
+    if (!ok) return;
+    setBusyId(order.id);
+    const res = await maintainerDeleteSingleOrderAction({
+      orderId: order.id,
+      reason: `Hapus permanen dari Antrean (${order.status})`,
+    });
+    setBusyId(null);
+    if (!res.ok) {
+      gagal("Gagal", res.message);
+      setError(res.message);
+      return;
+    }
+    sukses("Berhasil", `Order ${order.order_number} dihapus permanen.`);
+    router.refresh();
+  }
 
   async function transition(order: QueueOrder, status: string) {
     setBusyId(order.id);
@@ -587,23 +640,40 @@ export function OrderQueue({
               aria-label="Filter tanggal order"
               className="h-9 px-2.5 rounded-[8px] border border-border-subtle bg-surface font-caption text-caption text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
             />
+            {!isStaff && (
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                className="h-9 px-3 rounded-[8px] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 font-caption text-caption font-semibold flex items-center gap-1"
+              >
+                <Icon name="download" className="text-[16px]" />
+                Excel
+              </button>
+            )}
           </div>
         </div>
 
         {/* filter tabs */}
         <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-gutter px-gutter">
-          {FILTERS.map((item) => (
+              {FILTERS.map((item) => (
             <button
               key={item.key}
               type="button"
               onClick={() => setFilter(item.key)}
-              className={`shrink-0 px-4 min-h-[44px] rounded-[8px] border font-caption text-caption flex items-center transition-colors duration-150 ${
+              className={`shrink-0 px-4 min-h-[44px] rounded-[8px] border font-caption text-caption flex items-center gap-1.5 transition-colors duration-150 ${
                 filter === item.key
                   ? "bg-primary text-white border-primary"
                   : "bg-surface text-text-secondary border-border-subtle hover:bg-surface-variant"
               }`}
             >
               {item.label}
+              {item.key === "cancelled" && counts.cancelled > 0 && (
+                <span className={`px-1.5 py-0.5 rounded-full text-[10px] tabular-nums ${
+                  filter === "cancelled" ? "bg-white/20 text-white" : "bg-danger-surface text-danger-text"
+                }`}>
+                  {counts.cancelled}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -807,10 +877,17 @@ export function OrderQueue({
                     </div>
                   </div>
 
-                  {order.status === "cancelled" && order.cancellation_reason && (
-                    <p className="font-caption text-caption text-danger-text">
-                      Alasan: {order.cancellation_reason}
-                    </p>
+                  {order.status === "cancelled" && (
+                    <div className="rounded-[8px] bg-danger-surface/60 border border-red-200 px-3 py-2 flex flex-col gap-0.5">
+                      <p className="font-caption text-caption text-danger-text font-semibold">
+                        Alasan Batal: {order.cancellation_reason || "-"}
+                      </p>
+                      {order.cancel_stage && (
+                        <p className="font-micro-badge text-micro-badge text-text-muted">
+                          Tahap saat batal: {order.cancel_stage}
+                        </p>
+                      )}
+                    </div>
                   )}
 
                   {/* action buttons */}
@@ -913,6 +990,19 @@ export function OrderQueue({
                       <Icon name="photo_camera" className="text-[18px]" />
                       Detail
                     </Link>
+
+                    {canDeletePermanent && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleDeletePermanent(order)}
+                        title="Hapus permanen order (Maintainer)"
+                        className="min-h-[44px] px-3 rounded-[8px] bg-red-600 hover:bg-red-700 text-white flex items-center gap-1 font-caption text-caption font-semibold shrink-0 disabled:opacity-50"
+                      >
+                        <Icon name="delete_forever" className="text-[18px]" />
+                        Hapus
+                      </button>
+                    )}
 
                     {!canManage && !canStartWork && (
                       <span className="font-caption text-caption text-text-muted flex-1 text-right">

@@ -2,8 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, type ChangeEvent } from "react";
-import { createPosOrder } from "@/app/actions/pos";
+import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import {
+  closePosShiftAction,
+  createPosOrder,
+  openPosShiftAction,
+  recordStandaloneTipAction,
+} from "@/app/actions/pos";
 import { createClient } from "@/lib/supabase/client";
 import { formatRupiah, formatTimeWib } from "@/lib/format";
 import { ThermalPrintButton } from "@/components/pos/thermal-print-button";
@@ -90,16 +95,36 @@ export type UnpaidOrderRow = PayableOrder & {
   created_at: string;
 };
 
+export type ActiveShiftSummary = {
+  id: string;
+  openedAt: string;
+  openerName: string;
+  openingCash: number;
+  cashIn: number;
+  qrisIn: number;
+  transferIn: number;
+  cashOut: number;
+  totalOmset: number;
+  orderCount: number;
+  tipTotal: number;
+};
+
+type WorkMode = "queued" | "in_progress" | "completed";
+
 type Props = {
   services: PosService[];
   teamOptions: TeamOption[];
   unpaidOrders?: UnpaidOrderRow[];
   branchName: string;
+  branchId?: string | null;
+  todayIso?: string;
+  activeShift?: ActiveShiftSummary | null;
   /** Nomor WA untuk saran & keluhan di struk thermal, format "628xxx". */
   complaintWa?: string | null;
   canCreate: boolean;
   hasOpenShift: boolean;
   canOpenShift: boolean;
+  canBypassShiftLock?: boolean;
   role: Role;
   roleLabel: string;
 };
@@ -121,14 +146,19 @@ export function PosConsole({
   teamOptions,
   unpaidOrders = [],
   branchName,
+  branchId = null,
+  todayIso,
+  activeShift = null,
   complaintWa,
   canCreate,
   hasOpenShift,
   canOpenShift,
+  canBypassShiftLock = false,
   role,
   roleLabel,
 }: Props) {
-  const isEmployee = role === "karyawan";
+  const isEmployee = role === "karyawan" || role === "kepala_karyawan";
+  const canSubmitOrder = hasOpenShift || canBypassShiftLock;
   const router = useRouter();
   const [posTab, setPosTab] = useState<"order" | "unpaid">("order");
   const [unpaidSearch, setUnpaidSearch] = useState("");
@@ -156,8 +186,32 @@ export function PosConsole({
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [paymentState, setPaymentState] = useState<PaymentState>("paid");
   const [dpAmount, setDpAmount] = useState("");  // nominal DP jika paymentState = "dp"
-  const [startWork, setStartWork] = useState(false);
+  const [workMode, setWorkMode] = useState<WorkMode>("queued");
   const [selectedTeam, setSelectedTeam] = useState<string[]>([]);
+  const [tipAmountInput, setTipAmountInput] = useState("");
+  const [tipMethod, setTipMethod] = useState<"cash" | "qris" | "bank_transfer" | null>(null);
+
+  // Live clock & inline Buka/Tutup Kasir + Tip Standalone
+  const [liveClock, setLiveClock] = useState(() => formatTimeWib(new Date()));
+  const [openingCashInput, setOpeningCashInput] = useState("0");
+  const [openingCustomTime, setOpeningCustomTime] = useState("");
+  const [openingNotes, setOpeningNotes] = useState("");
+  const [shiftBusy, setShiftBusy] = useState(false);
+  const [shiftError, setShiftError] = useState<string | null>(null);
+  const [showCloseShiftModal, setShowCloseShiftModal] = useState(false);
+  const [actualCashInput, setActualCashInput] = useState("");
+  const [closeNotes, setCloseNotes] = useState("");
+  const [showStandaloneTipModal, setShowStandaloneTipModal] = useState(false);
+  const [standaloneTipAmount, setStandaloneTipAmount] = useState("");
+  const [standaloneTipMethod, setStandaloneTipMethod] = useState<"cash" | "qris" | "bank_transfer">("qris");
+  const [standaloneTipNotes, setStandaloneTipNotes] = useState("");
+
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      setLiveClock(formatTimeWib(new Date()));
+    }, 30000);
+    return () => window.clearInterval(t);
+  }, []);
 
   const [submitting, setSubmitting] = useState(false);
   const kirimSekali = useSingleFlight();
@@ -220,6 +274,9 @@ export function PosConsole({
   // Untuk DP, order dibuat sebagai unpaid lalu langsung catat DP payment
   const effectivePaymentState: PaymentState = paymentState === "dp" ? "unpaid" : paymentState;
   const dpAmountNum = paymentState === "dp" ? Number(dpAmount.replace(/\D/g, "")) : 0;
+  const tipAmountNum = Number(tipAmountInput.replace(/\D/g, "")) || 0;
+  const effectiveTipMethod: "cash" | "qris" | "bank_transfer" =
+    tipMethod ?? (paymentState === "unpaid" ? "qris" : (paymentMethod as "cash" | "qris" | "bank_transfer"));
 
   const availableServices = useMemo(
     () =>
@@ -286,14 +343,13 @@ export function PosConsole({
 
   function toggleMember(id: string) {
     const member = teamOptions.find((m) => m.id === id);
-    if (member?.busy && !selectedTeam.includes(id)) return;
+    if (workMode !== "completed" && member?.busy && !selectedTeam.includes(id)) return;
     const next = selectedTeam.includes(id)
       ? selectedTeam.filter((x) => x !== id)
       : [...selectedTeam, id];
     setSelectedTeam(next);
-    // Tanpa teknisi tidak ada yang bisa langsung mengerjakan order, jadi opsi
-    // itu ikut dimatikan agar tidak tertinggal dalam keadaan menyala.
-    if (next.length === 0) setStartWork(false);
+    // Tanpa teknisi tidak ada yang bisa langsung mengerjakan atau menyelesaikan order.
+    if (next.length === 0 && workMode !== "queued") setWorkMode("queued");
   }
 
   function addCustomItem() {
@@ -337,15 +393,17 @@ export function PosConsole({
     setPaymentMethod("cash");
     setPaymentState("paid");
     setDpAmount("");
-    setStartWork(false);
+    setWorkMode("queued");
     setSelectedTeam([]);
+    setTipAmountInput("");
+    setTipMethod(null);
     setResult(null);
     setError(null);
     setStep("catalog");
   }
 
   function validate(): FieldProblem | null {
-    if (!hasOpenShift)
+    if (!canSubmitOrder)
       return {
         field: "cart",
         message: "Shift kasir cabang ini belum dibuka. Buka kasir shift terlebih dahulu sebelum membuat order.",
@@ -399,9 +457,9 @@ export function PosConsole({
     // Pengerjaan wajib punya orang yang mengerjakan. Server juga menolaknya,
     // tetapi pesan di sini muncul sebelum order dibuat sehingga kasir tidak
     // perlu menebak kenapa penyimpanan gagal.
-    if (startWork && selectedTeam.length === 0) {
+    if ((workMode === "in_progress" || workMode === "completed") && selectedTeam.length === 0) {
       setError(
-        "Pilih minimal satu teknisi sebelum memulai pengerjaan, atau matikan opsi Kerjakan Sekarang.",
+        "Pilih minimal satu teknisi untuk mencatat pengerjaan & statistik unit.",
       );
       return;
     }
@@ -473,8 +531,11 @@ export function PosConsole({
         p_items: items,
         p_payment_method: paymentState === "unpaid" ? null : (paymentMethod as "cash" | "qris" | "bank_transfer"),
         p_payment_state: effectivePaymentState,
-        p_start_work: startWork,
+        p_start_work: workMode === "in_progress",
+        p_work_mode: workMode,
         p_team_ids: selectedTeam,
+        p_tip_amount: tipAmountNum,
+        p_tip_payment_method: tipAmountNum > 0 ? effectiveTipMethod : null,
       });
       if (!result.ok) throw new Error(result.message);
 
@@ -533,7 +594,7 @@ export function PosConsole({
         trackingToken: order.tracking_token as string,
         total: Number(order.total_price ?? total),
         paymentState: recordedState,
-        startedImmediately: startWork,
+        startedImmediately: workMode === "in_progress",
         receipt,
         thermal: {
           branchName,
@@ -576,6 +637,105 @@ export function PosConsole({
     } finally {
       kirimSekali.selesai();
       setSubmitting(false);
+    }
+  }
+
+  async function handleOpenShiftInline() {
+    setShiftError(null);
+    const openingAmt = Number(openingCashInput.replace(/\D/g, "")) || 0;
+    const dateStr =
+      todayIso ??
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+
+    let openedAtIso: string | null = null;
+    if (openingCustomTime.trim()) {
+      const m = /^(\d{2}):(\d{2})$/.exec(openingCustomTime.trim());
+      if (!m) {
+        setShiftError("Format jam buka shift harus HH:MM (misal 20:00).");
+        return;
+      }
+      openedAtIso = `${dateStr}T${m[1]}:${m[2]}:00+07:00`;
+    }
+
+    setShiftBusy(true);
+    try {
+      const res = await openPosShiftAction({
+        date: dateStr,
+        openingCash: openingAmt,
+        notes: openingNotes.trim(),
+        openedAtIso,
+      });
+      if (!res.ok) {
+        setShiftError(res.message);
+        return;
+      }
+      setOpeningCashInput("0");
+      setOpeningCustomTime("");
+      setOpeningNotes("");
+      router.refresh();
+    } finally {
+      setShiftBusy(false);
+    }
+  }
+
+  async function handleCloseShiftInline() {
+    if (!activeShift) return;
+    setShiftError(null);
+    const actualAmt = Number(actualCashInput.replace(/\D/g, ""));
+    if (actualCashInput.trim() === "" || Number.isNaN(actualAmt) || actualAmt < 0) {
+      setShiftError("Masukkan jumlah uang tunai fisik di laci kasir.");
+      return;
+    }
+    setShiftBusy(true);
+    try {
+      const res = await closePosShiftAction({
+        handoffId: activeShift.id,
+        actualCash: actualAmt,
+        notes: closeNotes.trim(),
+      });
+      if (!res.ok) {
+        setShiftError(res.message);
+        return;
+      }
+      setShowCloseShiftModal(false);
+      setActualCashInput("");
+      setCloseNotes("");
+      router.refresh();
+    } finally {
+      setShiftBusy(false);
+    }
+  }
+
+  async function handleStandaloneTipSubmit() {
+    const amt = Number(standaloneTipAmount.replace(/\D/g, "")) || 0;
+    if (amt <= 0) {
+      setShiftError("Nominal tip harus lebih dari Rp 0.");
+      return;
+    }
+    setShiftBusy(true);
+    setShiftError(null);
+    try {
+      const res = await recordStandaloneTipAction({
+        branchId,
+        amount: amt,
+        paymentMethod: standaloneTipMethod,
+        notes: standaloneTipNotes.trim() || "Tip pelanggan langsung di kasir",
+      });
+      if (!res.ok) {
+        setShiftError(res.message);
+        return;
+      }
+      setShowStandaloneTipModal(false);
+      setStandaloneTipAmount("");
+      setStandaloneTipNotes("");
+      router.refresh();
+    } finally {
+      setShiftBusy(false);
     }
   }
 
@@ -888,6 +1048,161 @@ export function PosConsole({
       </Modal>
     ) : null}
 
+    {showCloseShiftModal && activeShift ? (
+      <Modal
+        open={showCloseShiftModal}
+        onClose={() => { setShowCloseShiftModal(false); setShiftError(null); }}
+        title="Tutup Kasir Shift"
+      >
+        <div className="flex flex-col gap-3">
+          <div className="rounded-[8px] bg-surface-variant border border-border-subtle p-3 flex flex-col gap-1.5 text-caption">
+            <div className="flex justify-between">
+              <span className="text-text-muted">Pembuka Shift</span>
+              <span className="font-body-bold text-text-primary">{activeShift.openerName} ({formatTimeWib(activeShift.openedAt)} WIB)</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-text-muted">Kas Awal + Tunai Masuk - Keluar</span>
+              <span className="font-body-bold text-primary tabular-nums">
+                {formatRupiah(activeShift.openingCash + activeShift.cashIn - activeShift.cashOut)}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-text-muted">QRIS / Transfer Shift Ini</span>
+              <span className="font-body-bold text-text-primary tabular-nums">
+                {formatRupiah(activeShift.qrisIn + activeShift.transferIn)}
+              </span>
+            </div>
+            {activeShift.tipTotal > 0 ? (
+              <div className="flex justify-between">
+                <span className="text-text-muted">Kantong Tip Karyawan Shift Ini</span>
+                <span className="font-body-bold text-emerald-700 tabular-nums">
+                  {formatRupiah(activeShift.tipTotal)}
+                </span>
+              </div>
+            ) : null}
+          </div>
+
+          <label className="flex flex-col gap-1">
+            <span className="font-caption text-caption text-text-secondary">
+              Uang Tunai Fisik di Laci (Rp) <span className="text-danger-text">*</span>
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={actualCashInput}
+              onChange={(e) => setActualCashInput(e.target.value.replace(/\D/g, ""))}
+              placeholder="Contoh: 500000"
+              className="h-11 px-3 rounded-[8px] border border-border-strong bg-surface font-headline-2 text-headline-2 text-text-primary tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <span className="font-caption text-caption text-text-secondary">
+              Catatan Penutupan (opsional / wajib jika selisih)
+            </span>
+            <input
+              type="text"
+              value={closeNotes}
+              onChange={(e) => setCloseNotes(e.target.value)}
+              placeholder="Contoh: Uang pas sesuai kasir"
+              className="h-11 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            />
+          </label>
+
+          {shiftError ? (
+            <p className="font-caption text-caption text-danger-text">{shiftError}</p>
+          ) : null}
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCloseShiftModal(false)}
+              className="flex-1 h-11 rounded-[8px] border border-border-strong bg-surface font-body-bold text-body-bold text-text-secondary"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={shiftBusy}
+              onClick={handleCloseShiftInline}
+              className="flex-1 h-11 rounded-[8px] bg-danger-base hover:opacity-95 text-white font-body-bold text-body-bold disabled:opacity-50"
+            >
+              {shiftBusy ? "Menutup..." : "Tutup Kasir Sekarang"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    ) : null}
+
+    {showStandaloneTipModal ? (
+      <Modal
+        open={showStandaloneTipModal}
+        onClose={() => { setShowStandaloneTipModal(false); setShiftError(null); }}
+        title="Catat Kantong Tip Karyawan"
+      >
+        <div className="flex flex-col gap-3">
+          <p className="font-caption text-caption text-text-muted">
+            Catat tip dari pelanggan (misal scan QRIS langsung tanpa order baru). Masuk 1 pool karyawan cabang.
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {[5000, 10000, 20000, 50000].map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setStandaloneTipAmount(String(v))}
+                className="px-3 h-9 rounded-[8px] bg-brand-50 border border-brand-200 text-primary font-caption text-caption font-semibold"
+              >
+                +{formatRupiah(v)}
+              </button>
+            ))}
+          </div>
+          <label className="flex flex-col gap-1">
+            <span className="font-caption text-caption text-text-secondary">Nominal Tip (Rp)</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={standaloneTipAmount}
+              onChange={(e) => setStandaloneTipAmount(e.target.value.replace(/\D/g, ""))}
+              placeholder="Contoh: 20000"
+              className="h-11 px-3 rounded-[8px] border border-border-strong bg-surface font-body-bold text-text-primary tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            />
+          </label>
+          <div className="grid grid-cols-3 gap-2">
+            {(["qris", "cash", "bank_transfer"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setStandaloneTipMethod(m)}
+                className={`h-10 rounded-[8px] border font-caption text-caption font-semibold ${
+                  standaloneTipMethod === m
+                    ? "bg-primary text-white border-primary"
+                    : "bg-surface text-text-secondary border-border-strong"
+                }`}
+              >
+                {PAYMENT_LABELS[m]}
+              </button>
+            ))}
+          </div>
+          <input
+            type="text"
+            value={standaloneTipNotes}
+            onChange={(e) => setStandaloneTipNotes(e.target.value)}
+            placeholder="Catatan opsional (misal: Tip pelanggan Avanza)"
+            className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-[13px] text-text-primary outline-none"
+          />
+          {shiftError ? <p className="font-caption text-caption text-danger-text">{shiftError}</p> : null}
+          <button
+            type="button"
+            disabled={shiftBusy}
+            onClick={handleStandaloneTipSubmit}
+            className="h-11 rounded-[8px] primary-gradient text-white font-body-bold text-body-bold disabled:opacity-50"
+          >
+            {shiftBusy ? "Menyimpan..." : "Simpan ke Pool Tip"}
+          </button>
+        </div>
+      </Modal>
+    ) : null}
+
     <div className="md:grid md:grid-cols-3 md:min-h-screen md:gap-0">
       {/* ── Catalog / Tagihan section (2/3 kiri di tablet landscape & desktop) ── */}
       <div
@@ -962,30 +1277,151 @@ export function PosConsole({
           </div>
 
           <div className="px-gutter md:px-6 py-4 flex flex-col gap-4">
-            {!hasOpenShift && (
-              <div className="p-4 rounded-[10px] bg-warning-surface border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5">
-                  <Icon name="lock_clock" className="text-[22px] text-warning-text shrink-0 mt-0.5" />
+            {hasOpenShift && activeShift ? (
+              <div className="clay-card rounded-[10px] p-3.5 border border-emerald-200 bg-emerald-50/40 flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-success-base shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-body-bold text-[13px] text-text-primary truncate">
+                        Kasir Aktif • {activeShift.openerName}
+                      </p>
+                      <p className="font-caption text-[11px] text-text-muted tabular-nums">
+                        Buka {formatTimeWib(activeShift.openedAt)} WIB • Jam sekarang {liveClock} WIB • Kas awal {formatRupiah(activeShift.openingCash)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => { setShiftError(null); setShowStandaloneTipModal(true); }}
+                      className="h-9 px-3 rounded-[8px] bg-surface border border-brand-200 hover:bg-brand-50 text-primary font-caption text-[12px] font-semibold flex items-center gap-1"
+                    >
+                      <Icon name="volunteer_activism" className="text-[15px]" />
+                      + Tip
+                    </button>
+                    {canOpenShift && (
+                      <button
+                        type="button"
+                        onClick={() => { setShiftError(null); setShowCloseShiftModal(true); }}
+                        className="h-9 px-3 rounded-[8px] bg-danger-surface border border-red-200 hover:opacity-90 text-danger-text font-caption text-[12px] font-semibold flex items-center gap-1"
+                      >
+                        <Icon name="lock" className="text-[15px]" />
+                        Tutup Kasir
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 tabular-nums">
+                  <div className="rounded-[8px] bg-surface px-2.5 py-1.5 border border-border-subtle">
+                    <span className="text-[10px] text-text-muted block">Tunai (Cash)</span>
+                    <span className="font-body-bold text-[12px] text-emerald-700">{formatRupiah(activeShift.cashIn)}</span>
+                  </div>
+                  <div className="rounded-[8px] bg-surface px-2.5 py-1.5 border border-border-subtle">
+                    <span className="text-[10px] text-text-muted block">QRIS</span>
+                    <span className="font-body-bold text-[12px] text-sky-700">{formatRupiah(activeShift.qrisIn)}</span>
+                  </div>
+                  <div className="rounded-[8px] bg-surface px-2.5 py-1.5 border border-border-subtle">
+                    <span className="text-[10px] text-text-muted block">Transfer Bank</span>
+                    <span className="font-body-bold text-[12px] text-purple-700">{formatRupiah(activeShift.transferIn)}</span>
+                  </div>
+                  <div className="rounded-[8px] bg-surface px-2.5 py-1.5 border border-border-subtle">
+                    <span className="text-[10px] text-text-muted block">Omset Shift ({activeShift.orderCount} trx)</span>
+                    <span className="font-body-bold text-[12px] text-primary">{formatRupiah(activeShift.totalOmset)}</span>
+                  </div>
+                  <div className="rounded-[8px] bg-surface px-2.5 py-1.5 border border-border-subtle col-span-2 sm:col-span-1">
+                    <span className="text-[10px] text-text-muted block">Pool Tip Shift</span>
+                    <span className="font-body-bold text-[12px] text-amber-700">{formatRupiah(activeShift.tipTotal)}</span>
+                  </div>
+                </div>
+              </div>
+            ) : !canBypassShiftLock ? (
+              <div className="clay-card rounded-[12px] p-5 border border-amber-300 bg-warning-surface/50 flex flex-col gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-[10px] bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                    <Icon name="point_of_sale" className="text-[24px]" />
+                  </div>
                   <div>
-                    <p className="font-body-bold text-[13px] text-warning-text">
-                      Shift Kasir Belum Dibuka
-                    </p>
-                    <p className="font-caption text-[12px] text-text-secondary mt-0.5">
-                      Buka kasir shift terlebih dahulu sebelum membuat atau mengkonfirmasi order POS agar kas &amp; laporan shift tercatat rapi.
+                    <h2 className="font-headline-2 text-headline-2 text-text-primary">
+                      Buka Kasir Shift Terlebih Dahulu
+                    </h2>
+                    <p className="font-caption text-caption text-text-secondary mt-0.5">
+                      Kasir cabang belum dibuka ({liveClock} WIB). Buka kasir di sini untuk langsung masuk ke POS dan mencatat omset shift secara akurat.
                     </p>
                   </div>
                 </div>
-                {canOpenShift && (
-                  <Link
-                    href="/shift"
-                    className="shrink-0 h-10 px-4 rounded-[8px] bg-amber-600 hover:bg-amber-700 text-white font-body-bold text-[12px] flex items-center justify-center gap-1.5"
-                  >
-                    <Icon name="point_of_sale" className="text-[16px]" />
-                    Buka Kasir Shift
-                  </Link>
+
+                {canOpenShift ? (
+                  <div className="flex flex-col gap-3 bg-surface rounded-[10px] p-4 border border-border-subtle">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="flex flex-col gap-1">
+                        <span className="font-caption text-caption text-text-secondary">Kas Awal Laci (Rp)</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={openingCashInput}
+                          onChange={(e) => setOpeningCashInput(e.target.value.replace(/\D/g, ""))}
+                          placeholder="0"
+                          className="h-11 px-3 rounded-[8px] border border-border-strong bg-surface font-headline-2 text-headline-2 text-text-primary tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="font-caption text-caption text-text-secondary">
+                          Jam Mulai Shift (Opsional, mis. 20:00)
+                        </span>
+                        <input
+                          type="time"
+                          value={openingCustomTime}
+                          onChange={(e) => setOpeningCustomTime(e.target.value)}
+                          className="h-11 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        />
+                      </label>
+                    </div>
+                    <label className="flex flex-col gap-1">
+                      <span className="font-caption text-caption text-text-secondary">Catatan Buka Shift (Opsional)</span>
+                      <input
+                        type="text"
+                        value={openingNotes}
+                        onChange={(e) => setOpeningNotes(e.target.value)}
+                        placeholder="Misal: Shift malam mulai jam 20:00 WIB"
+                        className="h-11 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      />
+                    </label>
+                    {shiftError ? (
+                      <p className="font-caption text-caption text-danger-text">{shiftError}</p>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={shiftBusy}
+                      onClick={handleOpenShiftInline}
+                      className="h-12 px-5 rounded-[8px] primary-gradient text-white font-body-bold text-body-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      <Icon name="lock_open" className="text-[20px]" />
+                      {shiftBusy ? "Membuka Kasir..." : "Buka Kasir & Masuk POS"}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="font-caption text-caption text-warning-text">
+                    Hubungi Admin Kasir, Manager, atau Owner untuk membuka kasir shift.
+                  </p>
                 )}
               </div>
+            ) : (
+              <div className="p-3.5 rounded-[10px] bg-brand-50 border border-brand-200 flex items-start gap-2.5">
+                <Icon name="savings" className="text-[20px] text-primary shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-body-bold text-[13px] text-text-primary">
+                    Kasir Office Belum Buka — Mode Kas Titipan
+                  </p>
+                  <p className="font-caption text-[12px] text-text-secondary mt-0.5">
+                    Anda tetap bisa membuat order POS. Pembayaran yang diterima dicatat ke <b>Kas Titipan</b> atas nama Anda untuk disetor saat kasir buka.
+                  </p>
+                </div>
+              </div>
             )}
+
+            {(hasOpenShift || canBypassShiftLock) && (
+              <>
 
             {posTab === "unpaid" ? (
               <div className="flex flex-col gap-3">
@@ -1040,7 +1476,7 @@ export function PosConsole({
                           </div>
                           <button
                             type="button"
-                            disabled={!hasOpenShift}
+                            disabled={!canSubmitOrder}
                             onClick={() => setPayingOrder(o)}
                             className="shrink-0 h-11 px-4 rounded-[8px] primary-gradient text-white font-caption text-caption font-semibold flex items-center gap-1.5 disabled:opacity-50"
                           >
@@ -1305,9 +1741,11 @@ export function PosConsole({
             </section>
               </>
             )}
+              </>
+            )}
           </div>
 
-          {posTab === "order" && itemCount > 0 ? (
+          {canSubmitOrder && posTab === "order" && itemCount > 0 ? (
             <div className="fixed bottom-nav-offset left-0 right-0 z-action-bar px-gutter md:hidden">
               <div className="bg-surface rounded-[10px] px-4 py-3 border border-border-strong shadow-modal">
                 <div className="flex items-center justify-between mb-2">
@@ -1320,15 +1758,15 @@ export function PosConsole({
                 </div>
                 <button
                   type="button"
-                  disabled={!hasOpenShift}
+                  disabled={!canSubmitOrder}
                   onClick={() => {
                     setError(null);
                     setStep("checkout");
                   }}
                   className="w-full min-h-[48px] rounded-[8px] bg-primary hover:bg-primary-hover text-white font-body-bold text-body-bold flex items-center justify-center gap-2 transition-colors duration-150 disabled:opacity-50"
                 >
-                  {hasOpenShift ? "Lanjut ke Checkout" : "Buka Shift Kasir Dulu"}
-                  <Icon name={hasOpenShift ? "arrow_forward" : "lock_clock"} className="text-[20px]" />
+                  {canSubmitOrder ? "Lanjut ke Checkout" : "Buka Shift Kasir Dulu"}
+                  <Icon name={canSubmitOrder ? "arrow_forward" : "lock_clock"} className="text-[20px]" />
                 </button>
               </div>
             </div>
@@ -1476,7 +1914,7 @@ export function PosConsole({
                   {teamOptions.map((member) => {
                     const index = selectedTeam.indexOf(member.id);
                     const selected = index >= 0;
-                    const locked = Boolean(member.busy) && !selected;
+                    const locked = workMode !== "completed" && Boolean(member.busy) && !selected;
                     return (
                       <button
                         key={member.id}
@@ -1648,29 +2086,135 @@ export function PosConsole({
               </div>
 
               <div className="h-px bg-border-subtle" />
-              <button
-                type="button"
-                onClick={() => setStartWork((prev) => !prev)}
-                disabled={selectedTeam.length === 0}
-                aria-pressed={startWork}
-                className={`px-3 py-3 min-h-[44px] rounded-[8px] border flex items-center gap-3 transition-colors duration-150 disabled:opacity-50 ${
-                  startWork
-                    ? "bg-success-surface text-success-text border-emerald-200"
-                    : "bg-surface text-text-secondary border-border-strong hover:bg-surface-variant"
-                }`}
-              >
-                <Icon name={startWork ? "check_box" : "check_box_outline_blank"} className="text-[20px]" />
-                <span className="flex flex-col items-start">
-                  <span className="font-caption text-caption font-semibold">
-                    Kerjakan Sekarang
-                  </span>
-                  <span className="font-micro-badge text-micro-badge opacity-80">
-                    {selectedTeam.length === 0
-                      ? "Pilih teknisi dulu"
-                      : "Langsung berstatus Dikerjakan"}
-                  </span>
+              <div className="flex flex-col gap-2">
+                <span className="font-body-bold text-body-bold text-text-primary flex items-center gap-2">
+                  <Icon name="engineering" className="text-[20px] text-primary" />
+                  Status Pengerjaan Unit
                 </span>
-              </button>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setWorkMode("queued")}
+                    aria-pressed={workMode === "queued"}
+                    className={`px-2 py-2.5 min-h-[44px] rounded-[8px] border flex flex-col items-center gap-1 text-center transition-colors ${
+                      workMode === "queued"
+                        ? "bg-warning-surface text-warning-text border-amber-300"
+                        : "bg-surface text-text-secondary border-border-strong hover:bg-surface-variant"
+                    }`}
+                  >
+                    <Icon name="hourglass_top" className="text-[18px]" />
+                    <span className="font-caption text-[11px] font-semibold leading-tight">Masuk Antrean</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedTeam.length === 0}
+                    onClick={() => setWorkMode("in_progress")}
+                    aria-pressed={workMode === "in_progress"}
+                    className={`px-2 py-2.5 min-h-[44px] rounded-[8px] border flex flex-col items-center gap-1 text-center transition-colors disabled:opacity-50 ${
+                      workMode === "in_progress"
+                        ? "bg-primary text-white border-primary"
+                        : "bg-surface text-text-secondary border-border-strong hover:bg-surface-variant"
+                    }`}
+                  >
+                    <Icon name="build" className="text-[18px]" />
+                    <span className="font-caption text-[11px] font-semibold leading-tight">Kerjakan Sekarang</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedTeam.length === 0}
+                    onClick={() => setWorkMode("completed")}
+                    aria-pressed={workMode === "completed"}
+                    className={`px-2 py-2.5 min-h-[44px] rounded-[8px] border flex flex-col items-center gap-1 text-center transition-colors disabled:opacity-50 ${
+                      workMode === "completed"
+                        ? "bg-success-surface text-success-text border-emerald-300"
+                        : "bg-surface text-text-secondary border-border-strong hover:bg-surface-variant"
+                    }`}
+                  >
+                    <Icon name="task_alt" className="text-[18px]" />
+                    <span className="font-caption text-[11px] font-semibold leading-tight">Sudah Selesai</span>
+                  </button>
+                </div>
+                <p className="font-micro-badge text-micro-badge text-text-muted">
+                  {selectedTeam.length === 0
+                    ? "Pilih teknisi dulu untuk opsi Kerjakan Sekarang atau Sudah Selesai."
+                    : workMode === "completed"
+                      ? "Unit sudah beres dikerjakan (cuci/layanan cepat): langsung potong stok & catat statistik unit tanpa mengunci teknisi."
+                      : workMode === "in_progress"
+                        ? "Unit langsung berstatus Dikerjakan oleh tim terpilih."
+                        : "Cocok untuk Coating / Maintenance atau unit menunggu antrean."}
+                </p>
+              </div>
+            </section>
+
+            {/* Kantong Tip Karyawan (Semi Add-on) */}
+            <section className="clay-card rounded-[10px] p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-body-bold text-body-bold text-text-primary flex items-center gap-2">
+                  <Icon name="volunteer_activism" className="text-[20px] text-amber-600" />
+                  Kantong Tip Karyawan
+                </h2>
+                <span className="font-micro-badge text-micro-badge px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                  Semi Add-on • 1 Pool
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[0, 5000, 10000, 20000, 50000].map((v) => {
+                  const active = tipAmountNum === v;
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => setTipAmountInput(v === 0 ? "" : String(v))}
+                      className={`px-2.5 h-8 rounded-[6px] border font-caption text-[12px] font-semibold transition-colors ${
+                        active
+                          ? "bg-amber-600 text-white border-amber-600"
+                          : "bg-surface text-text-secondary border-border-strong hover:bg-surface-variant"
+                      }`}
+                    >
+                      {v === 0 ? "Tanpa Tip" : `+${formatRupiah(v)}`}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="relative flex items-center h-10 rounded-[8px] border border-border-strong bg-surface px-3">
+                <span className="font-caption text-caption text-text-muted pr-2">Rp</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={tipAmountInput}
+                  onChange={(e) => setTipAmountInput(e.target.value.replace(/\D/g, ""))}
+                  placeholder="Nominal tip custom (opsional)"
+                  className="w-full h-full bg-transparent font-body-bold text-body text-text-primary tabular-nums outline-none"
+                />
+              </div>
+              {tipAmountNum > 0 && (
+                <div className="flex flex-col gap-2">
+                  <span className="font-caption text-[11px] text-text-secondary">
+                    Metode Pembayaran Tip:
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(["qris", "cash", "bank_transfer"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setTipMethod(m)}
+                        className={`h-9 rounded-[6px] border font-caption text-[11px] font-semibold ${
+                          effectiveTipMethod === m
+                            ? "bg-primary text-white border-primary"
+                            : "bg-surface text-text-secondary border-border-strong"
+                        }`}
+                      >
+                        {PAYMENT_LABELS[m]}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="font-micro-badge text-micro-badge text-amber-800 bg-amber-50 border border-amber-200 rounded-[6px] px-2.5 py-1.5">
+                    {effectiveTipMethod === "qris" || effectiveTipMethod === "bank_transfer"
+                      ? `Tip ${formatRupiah(tipAmountNum)} (${PAYMENT_LABELS[effectiveTipMethod]}) masuk Pool Tip di Dompet Owner untuk dibagi rata saat gajian.`
+                      : `Tip ${formatRupiah(tipAmountNum)} (Tunai) masuk Pool Tip Tunai karyawan.`}
+                  </p>
+                </div>
+              )}
             </section>
 
             <section className="clay-card rounded-[10px] p-4 flex flex-col gap-2">
@@ -1787,12 +2331,32 @@ export function PosConsole({
               <div className="h-px bg-border-subtle my-1" />
               <div className="flex items-center justify-between">
                 <span className="font-body-bold text-body-bold text-text-primary">
-                  Total
+                  Subtotal Jasa/Produk
                 </span>
                 <span className="font-headline-2 text-headline-2 text-primary tabular-nums">
                   {formatRupiah(total)}
                 </span>
               </div>
+              {tipAmountNum > 0 && (
+                <div className="flex items-center justify-between text-amber-700">
+                  <span className="font-caption text-caption font-semibold">
+                    Kantong Tip ({PAYMENT_LABELS[effectiveTipMethod]})
+                  </span>
+                  <span className="font-body-bold text-body-bold tabular-nums">
+                    +{formatRupiah(tipAmountNum)}
+                  </span>
+                </div>
+              )}
+              {tipAmountNum > 0 && (
+                <div className="flex items-center justify-between pt-1 border-t border-border-subtle">
+                  <span className="font-body-bold text-body-bold text-text-primary">
+                    Total Bayar Pelanggan
+                  </span>
+                  <span className="font-headline-2 text-headline-2 text-emerald-700 tabular-nums">
+                    {formatRupiah(total + tipAmountNum)}
+                  </span>
+                </div>
+              )}
               {resolved.some(l => l.customPrice !== undefined) && (
                 <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-warning-surface border border-amber-200 rounded-[8px]">
                   <Icon name="local_offer" className="text-[14px] text-warning-text shrink-0" />
@@ -1814,16 +2378,16 @@ export function PosConsole({
           <div className="fixed bottom-nav-offset left-0 right-0 z-action-bar px-gutter py-3 bg-white/85 backdrop-blur-md border-t border-border-subtle/80 md:sticky md:bottom-0 md:left-auto md:right-auto md:px-4">
             <button
               type="button"
-              disabled={submitting || !hasOpenShift}
+              disabled={submitting || !canSubmitOrder}
               onClick={submitOrder}
               className="w-full min-h-[48px] px-4 rounded-[8px] primary-gradient clay-glow hover:opacity-95 text-white font-body-bold text-body-bold flex items-center justify-center gap-2 transition-opacity duration-150 disabled:opacity-50 tabular-nums"
             >
-              <Icon name={submitting ? "hourglass_top" : hasOpenShift ? "check_circle" : "lock_clock"} className="text-[20px]" />
-              {!hasOpenShift
+              <Icon name={submitting ? "hourglass_top" : canSubmitOrder ? "check_circle" : "lock_clock"} className="text-[20px]" />
+              {!canSubmitOrder
                 ? "Buka Shift Kasir Terlebih Dahulu"
                 : submitting
                   ? "Memproses..."
-                  : `${startWork ? "Simpan & Kerjakan" : "Simpan Order"} (${formatRupiah(total)})`}
+                  : `${workMode === "completed" ? "Simpan & Selesaikan" : workMode === "in_progress" ? "Simpan & Kerjakan" : "Simpan Order"} (${formatRupiah(total + tipAmountNum)})`}
             </button>
           </div>
         </div>

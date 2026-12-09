@@ -46,6 +46,9 @@ export default async function OrderQueuePage() {
   })) as QueueOrder[];
 
   const canManage = can(session.role, "order.manage_status", session.permissions);
+  const canDeletePermanent =
+    can(session.role, "order.delete_permanent", session.permissions) ||
+    session.role === "maintainer";
 
   return (
     <div className="flex flex-col w-full min-h-screen pb-nav-plain lg:pb-8">
@@ -62,6 +65,7 @@ export default async function OrderQueuePage() {
         canManage={canManage}
         canStartWork={can(session.role, "order.start_work", session.permissions)}
         canRecordPayment={can(session.role, "cash.record_payment", session.permissions)}
+        canDeletePermanent={canDeletePermanent}
         role={session.role}
       />
       <BottomNav role={session.role} />

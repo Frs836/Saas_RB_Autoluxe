@@ -33,6 +33,7 @@ export default async function KomisiPage() {
     role:          r.role           as string,
     branchName:    r.branch_name    as string,
     totalOrders:   Number(r.total_orders   ?? 0),
+    orderCount:    Number(r.order_count    ?? r.total_orders ?? 0),
     leadOrders:    Number(r.lead_orders    ?? 0),
     memberOrders:  Number(r.member_orders  ?? 0),
     totalRevenue:  Number(r.total_revenue  ?? 0),

@@ -31,21 +31,15 @@ export type CreateOrderParams = {
   p_payment_state: string;
   p_start_work: boolean;
   p_team_ids: string[];
+  p_work_mode?: "queued" | "in_progress" | "completed";
+  p_tip_amount?: number;
+  p_tip_payment_method?: PaymentMethod | null;
 };
 
 export type CreateOrderResult =
   | { ok: true; data: Record<string, unknown> }
   | { ok: false; message: string };
 
-/**
- * Membuat order baru melalui RPC `create_pos_order_with_hold` dari sisi server.
- *
- * Pemanggilan dilakukan dari server action agar cache Next.js App Router pada
- * halaman `/pos/orders` dapat diinvalidasi via `revalidatePath` setelah order
- * berhasil dibuat. `revalidatePath` hanya dipanggil jika RPC berhasil dan
- * menghasilkan `order_number` yang valid - cache tidak disentuh jika order
- * gagal tersimpan.
- */
 export async function createPosOrder(
   params: CreateOrderParams,
 ): Promise<CreateOrderResult> {
@@ -56,6 +50,7 @@ export async function createPosOrder(
     {
       ...params,
       p_payment_method: params.p_payment_method ?? undefined,
+      p_tip_payment_method: params.p_tip_payment_method ?? undefined,
     },
   );
 
@@ -68,11 +63,12 @@ export async function createPosOrder(
     return { ok: false, message: "Order tidak dapat dibuat." };
   }
 
-  // Invalidasi cache halaman antrian hanya setelah order berhasil disimpan.
+  revalidatePath("/pos");
   revalidatePath("/pos/orders");
+  revalidatePath("/dashboard");
+  revalidatePath("/laporan");
+  revalidatePath("/komisi");
 
-  // Kirim push notification ke semua staff aktif setelah order berhasil dibuat.
-  // Kegagalan push tidak boleh membatalkan response sukses ke client.
   try {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
@@ -118,4 +114,69 @@ export async function createPosOrder(
   }
 
   return { ok: true, data: order as Record<string, unknown> };
+}
+
+export async function openPosShiftAction(params: {
+  date: string;
+  openingCash: number;
+  notes?: string;
+  openedAtIso?: string | null;
+}): Promise<{ ok: true; shiftId: string } | { ok: false; message: string }> {
+  const supabase = await createClient();
+  const { data, error } = await (supabase.rpc as any)("open_shift_handoff", {
+    p_date: params.date,
+    p_opening_cash: params.openingCash,
+    p_notes: params.notes ?? "",
+    p_opened_at: params.openedAtIso ?? null,
+  });
+
+  if (error) return { ok: false, message: error.message };
+
+  revalidatePath("/pos");
+  revalidatePath("/dashboard");
+  revalidatePath("/shift");
+  revalidatePath("/laporan");
+  return { ok: true, shiftId: String(data) };
+}
+
+export async function closePosShiftAction(params: {
+  handoffId: string;
+  actualCash: number;
+  notes?: string;
+}): Promise<{ ok: true; difference: number } | { ok: false; message: string }> {
+  const supabase = await createClient();
+  const { data, error } = await (supabase.rpc as any)("close_shift_handoff", {
+    p_handoff_id: params.handoffId,
+    p_actual_cash: params.actualCash,
+    p_notes: params.notes ?? "",
+  });
+
+  if (error) return { ok: false, message: error.message };
+
+  revalidatePath("/pos");
+  revalidatePath("/dashboard");
+  revalidatePath("/shift");
+  revalidatePath("/laporan");
+  return { ok: true, difference: Number(data ?? 0) };
+}
+
+export async function recordStandaloneTipAction(params: {
+  branchId: string | null;
+  amount: number;
+  paymentMethod: PaymentMethod;
+  notes?: string;
+}): Promise<{ ok: true } | { ok: false; message: string }> {
+  const supabase = await createClient();
+  const { error } = await (supabase.rpc as any)("record_standalone_tip", {
+    p_branch_id: params.branchId,
+    p_amount: params.amount,
+    p_payment_method: params.paymentMethod,
+    p_notes: params.notes ?? null,
+  });
+
+  if (error) return { ok: false, message: error.message };
+
+  revalidatePath("/pos");
+  revalidatePath("/laporan");
+  return { ok: true };
 }

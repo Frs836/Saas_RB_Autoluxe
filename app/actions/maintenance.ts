@@ -184,8 +184,8 @@ export async function maintainerDeleteSingleOrderAction(params: {
   try {
     const session = await getSessionProfile();
     if (!session) return { ok: false, message: "Sesi tidak valid." };
-    if (!canSession(session, "order.delete_permanent") && session.role !== "maintainer") {
-      return { ok: false, message: "Hanya Maintainer yang dapat menghapus permanen order." };
+    if (!canSession(session, "order.delete_permanent")) {
+      return { ok: false, message: "Peran Anda tidak memiliki izin Hapus Permanen." };
     }
     const supabase = await createClient();
     const { data, error } = await (supabase as any).rpc("maintainer_delete_single_order", {
@@ -208,8 +208,8 @@ export async function maintainerDeleteSingleCashFlowAction(params: {
   try {
     const session = await getSessionProfile();
     if (!session) return { ok: false, message: "Sesi tidak valid." };
-    if (!canSession(session, "order.delete_permanent") && session.role !== "maintainer") {
-      return { ok: false, message: "Hanya Maintainer yang dapat menghapus transaksi kas." };
+    if (!canSession(session, "order.delete_permanent")) {
+      return { ok: false, message: "Peran Anda tidak memiliki izin Hapus Permanen." };
     }
     const supabase = await createClient();
     const { data, error } = await (supabase as any).rpc("maintainer_delete_single_cash_flow", {

@@ -74,6 +74,7 @@ export const PERMISSIONS = [
   "cash.shift_manage",
   "cash.petty_manage",
   "cash.record_payment",
+  "cash.deposit_decide",
   "tip.payout",
 
   /* Laporan */
@@ -153,6 +154,7 @@ export const PERMISSION_MODULES: readonly PermissionModule[] = [
       { key: "cash.petty_manage", label: "Catat Kas Keluar / Petty Cash", actionType: "Create" },
       { key: "cash.view_branch", label: "Lihat Total Kas Cabang", actionType: "Read" },
       { key: "cash.view_own_hold", label: "Lihat Kas Titipan Pribadi", actionType: "Read" },
+      { key: "cash.deposit_decide", label: "Konfirmasi Setoran Tunai ke Owner", actionType: "Approve" },
       { key: "tip.payout", label: "Cairkan / Bagikan Pool Tip Karyawan", actionType: "Approve" },
     ],
   },
@@ -334,6 +336,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "cash.shift_manage",
     "cash.petty_manage",
     "cash.record_payment",
+    "cash.deposit_decide",
     "tip.payout",
     "reports.branch",
     "reports.executive",
@@ -370,6 +373,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "cash.shift_manage",
     "cash.petty_manage",
     "cash.record_payment",
+    "cash.deposit_decide",
     "tip.payout",
     "reports.branch",
     "reports.executive",

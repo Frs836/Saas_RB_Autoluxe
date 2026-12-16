@@ -80,9 +80,9 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
         .select("id, phase, photo_url, notes, inspector_id, created_at")
         .eq("order_id", id)
         .order("created_at", { ascending: true }),
-      supabase
+      (supabase as any)
         .from("warranties")
-        .select("warranty_code, start_date, end_date, status")
+        .select("warranty_code, start_date, end_date, status, package_tier, warranty_years, application_areas, qc_by_name")
         .eq("order_id", id)
         .maybeSingle(),
       order.branch_id
@@ -208,6 +208,10 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
           createdAt: order.created_at as string,
           completedAt: (order.completed_at as string) ?? null,
           cancellationReason: (order.cancellation_reason as string) ?? null,
+          vehicleYearColor: ((order as any).vehicle_year_color as string | null) ?? null,
+          vin: ((order as any).vin as string | null) ?? null,
+          initialOdometerKm: ((order as any).initial_odometer_km as number | null) ?? null,
+          applicationAreas: ((order as any).application_areas as string[] | null) ?? null,
           createdByName: (creatorRes.data?.full_name as string) ?? "-",
           items: (itemsRes.data ?? []).map((item: any) => ({
             id: item.id as string,
@@ -228,10 +232,14 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
         warranty={
           warrantyRes.data
             ? {
-                warrantyCode: warrantyRes.data.warranty_code as string,
-                startDate: warrantyRes.data.start_date as string,
-                endDate: warrantyRes.data.end_date as string,
-                status: warrantyRes.data.status as string,
+                warrantyCode: (warrantyRes.data as any).warranty_code as string,
+                startDate: (warrantyRes.data as any).start_date as string,
+                endDate: (warrantyRes.data as any).end_date as string,
+                status: (warrantyRes.data as any).status as string,
+                packageTier: ((warrantyRes.data as any).package_tier as string | null) ?? null,
+                warrantyYears: ((warrantyRes.data as any).warranty_years as number | null) ?? null,
+                applicationAreas: ((warrantyRes.data as any).application_areas as string[] | null) ?? null,
+                qcByName: ((warrantyRes.data as any).qc_by_name as string | null) ?? null,
               }
             : null
         }

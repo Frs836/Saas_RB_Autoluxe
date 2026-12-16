@@ -8,6 +8,7 @@ import { StaffCreateForm } from "@/components/branch/staff-create-form";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { BottomNav } from "@/components/dashboard/bottom-nav";
 import { Icon } from "@/components/ui/icon";
+import { can } from "@/lib/rbac";
 import { getSessionProfile } from "@/lib/rbac-guard";
 
 export type ManagedStaff = {
@@ -47,7 +48,7 @@ export function StaffManagementPage({ session, branches, branchId }: Props) {
   const [search, setSearch]                 = useState("");
   const [showInactive, setShowInactive]     = useState(false);
 
-  const bisaKelolaStaf = session ? ["owner", "maintainer"].includes(session.role) : false;
+  const bisaKelolaStaf = session ? can(session.role, "staff.manage", session.permissions) : false;
   // Lintas cabang hanya untuk owner/maintainer tanpa branchId terpilih
   const isAllBranches = !branchId;
 
@@ -199,8 +200,8 @@ export function StaffManagementPage({ session, branches, branchId }: Props) {
                 <StaffManagement
                   staff={filtered}
                   branches={branches}
-                  bisaUbahJabatan={session.role === "owner" || session.role === "maintainer"}
-                  bisaHapus={session.role === "owner" || session.role === "maintainer"}
+                  bisaUbahJabatan={bisaKelolaStaf}
+                  bisaHapus={bisaKelolaStaf}
                 />
               )}
             </TabsContent>
@@ -298,8 +299,8 @@ export function StaffManagementPage({ session, branches, branchId }: Props) {
               <StaffManagement
                 staff={filtered}
                 branches={branches}
-                bisaUbahJabatan={session.role === "owner" || session.role === "maintainer"}
-                bisaHapus={session.role === "owner" || session.role === "maintainer"}
+                bisaUbahJabatan={bisaKelolaStaf}
+                bisaHapus={bisaKelolaStaf}
               />
             )}
           </div>

@@ -43,15 +43,9 @@ export default async function LaporanPage() {
     (branchRes.data as { branch_name?: string } | null)?.branch_name ??
     (session.branchScope === "all" ? "Seluruh Cabang" : "Cabang Utama");
 
-  const canPayoutTip =
-    can(session.role, "tip.payout", session.permissions) ||
-    session.role === "owner" ||
-    session.role === "maintainer" ||
-    session.role === "finance";
+  const canPayoutTip = can(session.role, "tip.payout", session.permissions);
 
-  const canDeletePermanent =
-    can(session.role, "order.delete_permanent", session.permissions) ||
-    session.role === "maintainer";
+  const canDeletePermanent = can(session.role, "order.delete_permanent", session.permissions);
 
   return (
     <div className="flex flex-col w-full min-h-screen pb-nav-plain lg:pb-8">

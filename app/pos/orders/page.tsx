@@ -46,9 +46,7 @@ export default async function OrderQueuePage() {
   })) as QueueOrder[];
 
   const canManage = can(session.role, "order.manage_status", session.permissions);
-  const canDeletePermanent =
-    can(session.role, "order.delete_permanent", session.permissions) ||
-    session.role === "maintainer";
+  const canDeletePermanent = can(session.role, "order.delete_permanent", session.permissions);
 
   return (
     <div className="flex flex-col w-full min-h-screen pb-nav-plain lg:pb-8">

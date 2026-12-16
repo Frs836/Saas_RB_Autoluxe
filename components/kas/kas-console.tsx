@@ -10,6 +10,8 @@ import { Modal } from '@/components/ui/modal';
 import { Icon } from "@/components/ui/icon";
 import { notifyOrderPaymentAction } from "@/app/actions/order-status";
 import { exportWorkbookXlsx } from "@/lib/export-xlsx";
+import { can } from "@/lib/rbac";
+import { useRolePermissions } from "@/components/rbac/permissions-context";
 
 
 type PettyCashRow = {
@@ -156,7 +158,8 @@ export function KasConsole({
   const [depositNotes, setDepositNotes] = useState("");
   const [depositFromShift, setDepositFromShift] = useState(true);
   const [depositBusy, setDepositBusy] = useState(false);
-  const canConfirmDeposit = userRole === "owner" || userRole === "maintainer";
+  const rolePermissions = useRolePermissions();
+  const canConfirmDeposit = can(userRole, "cash.deposit_decide", rolePermissions);
 
   async function handleSubmitDeposit() {
     if (!branchId) {

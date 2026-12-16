@@ -34,6 +34,10 @@ export type CreateOrderParams = {
   p_work_mode?: "queued" | "in_progress" | "completed";
   p_tip_amount?: number;
   p_tip_payment_method?: PaymentMethod | null;
+  p_vehicle_year_color?: string | null;
+  p_vin?: string | null;
+  p_initial_odometer_km?: number | null;
+  p_application_areas?: string[] | null;
 };
 
 export type CreateOrderResult =

@@ -16,6 +16,13 @@ type ActionResult = { ok: true } | { ok: false; message: string };
 function revalidateAllRbacPaths() {
   const paths = [
     "/pengaturan/hak-akses",
+    "/pengaturan/jasa",
+    "/pengaturan/resep",
+    "/pengaturan/cabang",
+    "/pengaturan/karyawan",
+    "/pengaturan/komisi",
+    "/pengaturan/wajah",
+    "/pengaturan/maintenance",
     "/dashboard",
     "/profil",
     "/pos",
@@ -23,7 +30,9 @@ function revalidateAllRbacPaths() {
     "/kas",
     "/shift",
     "/stok",
+    "/stok/opname",
     "/stok/racikan",
+    "/stok/racikan/opname",
     "/laporan",
     "/laporan/cashflow",
     "/laporan/aktivitas",

@@ -20,6 +20,11 @@ import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
 import { OrderPaymentModal } from "@/components/pos/order-payment-modal";
 import { FixPaymentMethodModal } from "@/components/pos/fix-payment-method-modal";
+import { WarrantyQrCard } from "@/components/garansi/warranty-qr-card";
+import {
+  COATING_APPLICATION_AREAS,
+  isCoatingServiceName,
+} from "@/lib/coating-passport";
 import {
   applyOrderStatusAction,
   advanceHandoverAction,
@@ -55,6 +60,10 @@ export type OrderDetailOrder = {
   createdAt: string;
   completedAt: string | null;
   cancellationReason: string | null;
+  vehicleYearColor?: string | null;
+  vin?: string | null;
+  initialOdometerKm?: number | null;
+  applicationAreas?: string[] | null;
   createdByName: string;
   items: {
     id?: string;
@@ -73,6 +82,10 @@ export type OrderDetailWarranty = {
   startDate: string;
   endDate: string;
   status: string;
+  packageTier?: string | null;
+  warrantyYears?: number | null;
+  applicationAreas?: string[] | null;
+  qcByName?: string | null;
 };
 
 export type TeamCandidate = { id: string; full_name: string; busy?: boolean };
@@ -201,6 +214,38 @@ export function OrderDetailView({
   const [addMemberBusy, setAddMemberBusy] = useState(false);
   const [addMemberError, setAddMemberError] = useState<string | null>(null);
   const [removeMemberBusy, setRemoveMemberBusy] = useState<string | null>(null);
+
+  // Coating Passport modal state
+  const [passportOpen, setPassportOpen] = useState(false);
+  const [ppYearColor, setPpYearColor] = useState(order.vehicleYearColor ?? "");
+  const [ppVin, setPpVin] = useState(order.vin ?? "");
+  const [ppOdo, setPpOdo] = useState(order.initialOdometerKm ? String(order.initialOdometerKm) : "");
+  const [ppAreas, setPpAreas] = useState<string[]>(order.applicationAreas ?? ["Exterior Body"]);
+  const [ppBusy, setPpBusy] = useState(false);
+  const isCoatingOrder =
+    isCoatingServiceName(order.servicePackage) ||
+    order.items.some((it) => isCoatingServiceName(it.name));
+
+  async function saveCoatingPassport() {
+    setPpBusy(true);
+    setError(null);
+    const supabase = createClient();
+    const { error: rpcErr } = await (supabase as any).rpc("update_order_coating_passport", {
+      p_order_id: order.id,
+      p_vehicle_year_color: ppYearColor.trim() || null,
+      p_vin: ppVin.trim().toUpperCase() || null,
+      p_initial_odometer_km: ppOdo.trim() ? Number(ppOdo.replace(/\D/g, "")) : null,
+      p_application_areas: ppAreas.length > 0 ? ppAreas : null,
+    });
+    setPpBusy(false);
+    if (rpcErr) {
+      setError(rpcErr.message);
+      return;
+    }
+    setPassportOpen(false);
+    setSuccess("Data Coating Passport berhasil disimpan.");
+    router.refresh();
+  }
 
   // Modal kirim nota WhatsApp
   const [waModalOpen, setWaModalOpen] = useState(false);
@@ -1246,18 +1291,123 @@ export function OrderDetailView({
           </div>
 
           {warranty ? (
-            <div className="rounded-xl bg-success-surface text-success-text px-3 py-2.5 flex flex-col gap-0.5">
-              <div className="flex items-center gap-1.5">
-                <Icon name="verified" className="text-[18px]" />
-                <span className="font-body-bold text-body-bold">
-                  {warranty.warrantyCode}
-                </span>
+            <WarrantyQrCard
+              warrantyCode={warranty.warrantyCode}
+              startDate={warranty.startDate}
+              endDate={warranty.endDate}
+              status={warranty.status}
+              packageTier={warranty.packageTier}
+              warrantyYears={warranty.warrantyYears}
+              applicationAreas={warranty.applicationAreas ?? order.applicationAreas}
+              qcByName={warranty.qcByName}
+            />
+          ) : null}
+
+          {isCoatingOrder ? (
+            <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 px-3 py-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-caption font-semibold text-text-primary flex items-center gap-1.5">
+                  <Icon name="verified_user" className="text-[16px] text-primary" />
+                  Coating Passport
+                </p>
+                <p className="font-micro-badge text-micro-badge text-text-secondary truncate">
+                  {[
+                    order.vehicleYearColor || "Thn/Warna -",
+                    order.initialOdometerKm ? `${order.initialOdometerKm.toLocaleString("id-ID")} km` : "Odo -",
+                    order.vin ? `VIN: ${order.vin}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" • ")}
+                </p>
               </div>
-              <span className="font-caption text-caption">
-                Berlaku {formatDateWib(warranty.startDate)} sampai{" "}
-                {formatDateWib(warranty.endDate)}
-              </span>
+              <button
+                type="button"
+                onClick={() => setPassportOpen(true)}
+                className="shrink-0 px-2.5 py-1.5 rounded-lg bg-white border border-indigo-200 text-indigo-800 text-[11px] font-semibold hover:bg-indigo-50"
+              >
+                {order.vehicleYearColor || order.vin || order.initialOdometerKm ? "Ubah" : "Lengkapi"}
+              </button>
             </div>
+          ) : null}
+
+          {passportOpen ? (
+            <Modal open={passportOpen} onClose={() => setPassportOpen(false)} title="Data Coating Passport">
+              <div className="flex flex-col gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="flex flex-col gap-1">
+                    <span className="font-caption text-caption text-text-secondary">Tahun &amp; Warna</span>
+                    <input
+                      value={ppYearColor}
+                      onChange={(e) => setPpYearColor(e.target.value)}
+                      placeholder="cth. 2023 Hitam Metalik"
+                      className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-caption text-caption text-text-secondary">Odometer Awal (KM)</span>
+                    <input
+                      value={ppOdo}
+                      onChange={(e) => setPpOdo(e.target.value.replace(/\D/g, ""))}
+                      inputMode="numeric"
+                      placeholder="cth. 12500"
+                      className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary"
+                    />
+                  </label>
+                </div>
+                <label className="flex flex-col gap-1">
+                  <span className="font-caption text-caption text-text-secondary">No. Rangka (VIN)</span>
+                  <input
+                    value={ppVin}
+                    onChange={(e) => setPpVin(e.target.value.toUpperCase())}
+                    placeholder="cth. MHF..."
+                    className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-mono text-body text-text-primary uppercase"
+                  />
+                </label>
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-caption text-caption text-text-secondary">Area Aplikasi</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {COATING_APPLICATION_AREAS.map((area) => {
+                      const active = ppAreas.includes(area);
+                      return (
+                        <button
+                          key={area}
+                          type="button"
+                          onClick={() =>
+                            setPpAreas((prev) =>
+                              prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area],
+                            )
+                          }
+                          className={`px-2.5 py-1.5 rounded-[8px] text-[12px] font-medium border ${
+                            active
+                              ? "bg-primary text-white border-primary"
+                              : "bg-surface text-text-secondary border-border-strong"
+                          }`}
+                        >
+                          {area}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPassportOpen(false)}
+                    className="px-4 py-2 rounded-[8px] border border-border-strong text-text-secondary text-[13px] font-medium"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={ppBusy}
+                    onClick={saveCoatingPassport}
+                    className="px-4 py-2 rounded-[8px] primary-gradient text-white text-[13px] font-semibold disabled:opacity-50"
+                  >
+                    {ppBusy ? "Menyimpan..." : "Simpan Passport"}
+                  </button>
+                </div>
+              </div>
+            </Modal>
           ) : null}
 
           <div className="flex gap-2">

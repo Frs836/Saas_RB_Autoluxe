@@ -10,6 +10,10 @@ import {
   recordStandaloneTipAction,
 } from "@/app/actions/pos";
 import { createClient } from "@/lib/supabase/client";
+import {
+  COATING_APPLICATION_AREAS,
+  isCoatingServiceName,
+} from "@/lib/coating-passport";
 import { formatRupiah, formatTimeWib } from "@/lib/format";
 import { ThermalPrintButton } from "@/components/pos/thermal-print-button";
 import { OrderPaymentModal, type PayableOrder } from "@/components/pos/order-payment-modal";
@@ -191,6 +195,12 @@ export function PosConsole({
   const [tipAmountInput, setTipAmountInput] = useState("");
   const [tipMethod, setTipMethod] = useState<"cash" | "qris" | "bank_transfer" | null>(null);
 
+  // Coating Passport fields (hanya aktif & dikirim jika keranjang berisi layanan Coating)
+  const [vehicleYearColor, setVehicleYearColor] = useState("");
+  const [vin, setVin] = useState("");
+  const [initialOdometerKm, setInitialOdometerKm] = useState("");
+  const [applicationAreas, setApplicationAreas] = useState<string[]>(["Exterior Body"]);
+
   // Live clock & inline Buka/Tutup Kasir + Tip Standalone
   const [liveClock, setLiveClock] = useState(() => formatTimeWib(new Date()));
   const [openingCashInput, setOpeningCashInput] = useState("0");
@@ -249,7 +259,10 @@ export function PosConsole({
     [cart, serviceById],
   );
 
-  const hasCoatingInCart = resolved.some((l) => l.service.category === "coating");
+  const hasCoatingInCart = useMemo(
+    () => resolved.some((line) => isCoatingServiceName(line.service.name)),
+    [resolved],
+  );
   const filteredUnpaid = useMemo(() => {
     const q = unpaidSearch.trim().toLowerCase();
     if (!q) return unpaidOrders;
@@ -277,6 +290,12 @@ export function PosConsole({
   const tipAmountNum = Number(tipAmountInput.replace(/\D/g, "")) || 0;
   const effectiveTipMethod: "cash" | "qris" | "bank_transfer" =
     tipMethod ?? (paymentState === "unpaid" ? "qris" : (paymentMethod as "cash" | "qris" | "bank_transfer"));
+
+  useEffect(() => {
+    if (hasCoatingInCart && workMode === "completed") {
+      setWorkMode("queued");
+    }
+  }, [hasCoatingInCart, workMode]);
 
   const availableServices = useMemo(
     () =>
@@ -536,6 +555,12 @@ export function PosConsole({
         p_team_ids: selectedTeam,
         p_tip_amount: tipAmountNum,
         p_tip_payment_method: tipAmountNum > 0 ? effectiveTipMethod : null,
+        p_vehicle_year_color: hasCoatingInCart ? vehicleYearColor.trim() || null : null,
+        p_vin: hasCoatingInCart ? vin.trim().toUpperCase() || null : null,
+        p_initial_odometer_km: hasCoatingInCart && initialOdometerKm.trim()
+          ? Number(initialOdometerKm.replace(/\D/g, ""))
+          : null,
+        p_application_areas: hasCoatingInCart && applicationAreas.length > 0 ? applicationAreas : null,
       });
       if (!result.ok) throw new Error(result.message);
 
@@ -1897,6 +1922,82 @@ export function PosConsole({
               </section>
             )}
 
+            {hasCoatingInCart && (
+              <section className="clay-card rounded-[10px] p-4 flex flex-col gap-3 border border-indigo-200/80 bg-indigo-50/30">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-body-bold text-body-bold text-text-primary flex items-center gap-2">
+                    <Icon name="verified_user" className="text-[20px] text-primary" />
+                    Coating Passport
+                  </h2>
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
+                    Wajib QC
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="flex flex-col gap-1">
+                    <span className="font-caption text-caption text-text-secondary">
+                      Tahun &amp; Warna Kendaraan
+                    </span>
+                    <input
+                      value={vehicleYearColor}
+                      onChange={(e) => setVehicleYearColor(e.target.value)}
+                      placeholder="cth. 2023 Hitam Metalik"
+                      className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-caption text-caption text-text-secondary">
+                      Odometer Awal (KM)
+                    </span>
+                    <input
+                      value={initialOdometerKm}
+                      onChange={(e) => setInitialOdometerKm(e.target.value.replace(/\D/g, ""))}
+                      inputMode="numeric"
+                      placeholder="cth. 12500"
+                      className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    />
+                  </label>
+                </div>
+                <label className="flex flex-col gap-1">
+                  <span className="font-caption text-caption text-text-secondary">
+                    No. Rangka (VIN) <span className="text-text-muted text-[11px]">(opsional)</span>
+                  </span>
+                  <input
+                    value={vin}
+                    onChange={(e) => setVin(e.target.value.toUpperCase())}
+                    placeholder="cth. MHF... / 17 digit VIN"
+                    className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-mono text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent uppercase"
+                  />
+                </label>
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-caption text-caption text-text-secondary">Area Aplikasi Coating</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {COATING_APPLICATION_AREAS.map((area) => {
+                      const active = applicationAreas.includes(area);
+                      return (
+                        <button
+                          key={area}
+                          type="button"
+                          onClick={() =>
+                            setApplicationAreas((prev) =>
+                              prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area],
+                            )
+                          }
+                          className={`px-2.5 py-1.5 rounded-[8px] text-[12px] font-medium border transition-colors ${
+                            active
+                              ? "bg-primary text-white border-primary"
+                              : "bg-surface text-text-secondary border-border-strong hover:bg-surface-variant"
+                          }`}
+                        >
+                          {area}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+            )}
+
             <section className="clay-card rounded-[10px] p-4 flex flex-col gap-3">
               <h2 className="font-body-bold text-body-bold text-text-primary flex items-center gap-2">
                 <Icon name="groups" className="text-[20px] text-primary" />
@@ -2121,7 +2222,7 @@ export function PosConsole({
                   </button>
                   <button
                     type="button"
-                    disabled={selectedTeam.length === 0}
+                    disabled={selectedTeam.length === 0 || hasCoatingInCart}
                     onClick={() => setWorkMode("completed")}
                     aria-pressed={workMode === "completed"}
                     className={`px-2 py-2.5 min-h-[44px] rounded-[8px] border flex flex-col items-center gap-1 text-center transition-colors disabled:opacity-50 ${
@@ -2135,13 +2236,15 @@ export function PosConsole({
                   </button>
                 </div>
                 <p className="font-micro-badge text-micro-badge text-text-muted">
-                  {selectedTeam.length === 0
-                    ? "Pilih teknisi dulu untuk opsi Kerjakan Sekarang atau Sudah Selesai."
-                    : workMode === "completed"
-                      ? "Unit sudah beres dikerjakan (cuci/layanan cepat): langsung potong stok & catat statistik unit tanpa mengunci teknisi."
-                      : workMode === "in_progress"
-                        ? "Unit langsung berstatus Dikerjakan oleh tim terpilih."
-                        : "Cocok untuk Coating / Maintenance atau unit menunggu antrean."}
+                  {hasCoatingInCart
+                    ? "Paket Coating wajib melewati proses QC Review sebelum selesai agar garansi resmi dapat diterbitkan."
+                    : selectedTeam.length === 0
+                      ? "Pilih teknisi dulu untuk opsi Kerjakan Sekarang atau Sudah Selesai."
+                      : workMode === "completed"
+                        ? "Unit sudah beres dikerjakan (cuci/layanan cepat): langsung potong stok & catat statistik unit tanpa mengunci teknisi."
+                        : workMode === "in_progress"
+                          ? "Unit langsung berstatus Dikerjakan oleh tim terpilih."
+                          : "Cocok untuk Coating / Maintenance atau unit menunggu antrean."}
                 </p>
               </div>
             </section>

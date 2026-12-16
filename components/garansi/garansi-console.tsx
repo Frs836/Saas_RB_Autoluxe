@@ -110,10 +110,7 @@ export function GaransiConsole({
   const [problem, setProblem] = useState("");
   const [loading, setLoading] = useState(false);
   const [decidingId, setDecidingId] = useState<string | null>(null);
-<<<<<<< HEAD
   const [scannerOpen, setScannerOpen] = useState(false);
-=======
->>>>>>> 8fefa9646c9104e05ab2df7174a24d82955b6f00
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -359,7 +356,6 @@ export function GaransiConsole({
     [router],
   );
 
-<<<<<<< HEAD
   function scheduleBadge(row: MaintenanceScheduleRow) {
     if (row.status === "completed") {
       return { text: "Selesai", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" };
@@ -377,8 +373,6 @@ export function GaransiConsole({
     return { text: "Terjadwal", cls: "bg-slate-50 text-slate-700 border-slate-200" };
   }
 
-=======
->>>>>>> 8fefa9646c9104e05ab2df7174a24d82955b6f00
   return (
     <div className="min-h-screen bg-canvas">
       <div className="pb-nav-plain lg:pb-8 px-gutter pt-4 space-y-space-lg lg:grid lg:grid-cols-3 lg:gap-6 lg:px-6 lg:py-6 lg:items-start">
@@ -506,7 +500,6 @@ export function GaransiConsole({
         </section>
 
         <div className="lg:col-span-2 flex flex-col gap-space-lg">
-<<<<<<< HEAD
           {selectedOrder ? (
             <section className="clay-card rounded-[10px] flex flex-col gap-space-md p-space-lg">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -519,72 +512,6 @@ export function GaransiConsole({
                     {selectedOrder.vehicleModel ?? "-"}
                     {selectedOrder.vehicleYearColor ? ` (${selectedOrder.vehicleYearColor})` : ""}
                   </p>
-=======
-        <section className="clay-card rounded-[10px] flex flex-col gap-space-md p-space-lg">
-          <div className="flex items-center justify-between">
-            <h2 className="font-headline-2 text-headline-2 text-text-primary">
-              Riwayat Klaim
-            </h2>
-            <span className="font-caption text-caption text-text-muted">
-              {claims.length} klaim
-            </span>
-          </div>
-          <div className="flex flex-col gap-space-sm">
-            {claims.length === 0 ? (
-              <div className="py-8 text-center font-caption text-caption text-text-muted">
-                Belum ada klaim
-              </div>
-            ) : (
-              claims.map((claim) => (
-                <div
-                  key={claim.id}
-                  className="flex flex-col gap-space-xs py-3 border-b border-border last:border-b-0"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-body-bold text-body-bold text-text-primary">
-                      {orders.find((o) => o.id === claim.orderId)?.orderNumber ??
-                        claim.orderId.slice(0, 8)}
-                    </span>
-                    <span
-                      className={`self-start px-2 py-0.5 rounded-[6px] border font-micro-badge text-micro-badge uppercase ${CLAIM_STATUS_STYLE[claim.status] ?? "bg-surface-container text-text-secondary border-border"}`}
-                    >
-                      {CLAIM_STATUS_LABEL[claim.status] ?? claim.status}
-                    </span>
-                  </div>
-                  <p className="font-caption text-caption text-text-secondary">
-                    {claim.problemDescription}
-                  </p>
-                  {claim.resolutionNote ? (
-                    <p className="font-caption text-caption text-text-primary bg-surface-container-low rounded-[6px] px-2.5 py-1.5">
-                      Catatan: {claim.resolutionNote}
-                    </p>
-                  ) : null}
-                  <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
-                    <p className="font-caption text-caption text-text-muted">
-                      Diajukan {formatDateWib(claim.claimDate)}
-                    </p>
-                    {canManage && claim.status === "pending" && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={decidingId === claim.id}
-                          onClick={() => handleDecideClaim(claim.id, "approved")}
-                          className="h-8 px-3 rounded-[6px] bg-emerald-600 hover:bg-emerald-700 text-white font-caption text-caption font-semibold disabled:opacity-50"
-                        >
-                          Setujui
-                        </button>
-                        <button
-                          type="button"
-                          disabled={decidingId === claim.id}
-                          onClick={() => handleDecideClaim(claim.id, "rejected")}
-                          className="h-8 px-3 rounded-[6px] bg-danger-surface border border-red-200 text-danger-text font-caption text-caption font-semibold disabled:opacity-50"
-                        >
-                          Tolak
-                        </button>
-                      </div>
-                    )}
-                  </div>
->>>>>>> 8fefa9646c9104e05ab2df7174a24d82955b6f00
                 </div>
                 <span className="font-micro-badge text-micro-badge px-2.5 py-1 rounded-full bg-surface-container-low text-text-secondary">
                   {selectedOrder.servicePackage ?? "-"}

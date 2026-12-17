@@ -106,7 +106,7 @@ BEGIN
       IF jsonb_typeof(v_svc.workflow_steps) = 'array' AND jsonb_array_length(v_svc.workflow_steps) > 0 THEN
         v_prio := CASE
           WHEN public.category_needs_qc(public.detect_service_category(v_svc.name)) THEN 3
-          WHEN lower(COALESCE(v_svc.category, '')) IN ('coating', 'detailing') THEN 2
+          WHEN lower(COALESCE(v_svc.category::text, '')) IN ('coating', 'detailing') THEN 2
           ELSE 1
         END;
         IF v_prio > v_best_prio THEN

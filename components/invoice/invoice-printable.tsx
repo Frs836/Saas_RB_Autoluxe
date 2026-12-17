@@ -626,120 +626,29 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
             </div>
           ) : null}
 
-          {/* Official Warranty Certificate Box (HANYA jika sudah Lunas & paket Coating) */}
-          {!isDpView && isPaid && isCoatingOnly && data.warranty ? (
-            <div className="rounded-2xl border-2 border-emerald-300 bg-gradient-to-r from-emerald-50/90 via-teal-50/60 to-emerald-50/90 p-4 sm:p-5 flex flex-col gap-3">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex items-center gap-2 text-emerald-800">
-                  <Icon name="verified" className="text-[24px] text-emerald-600" />
-                  <span className="font-black text-sm uppercase tracking-wider">
-                    Sertifikat Garansi Resmi (Warranty Certificate)
-                  </span>
-                </div>
-                <span className="px-3 py-1 rounded-full bg-emerald-600 text-white font-mono font-bold text-xs shadow-sm">
-                  {data.warranty.warrantyCode}
-                </span>
-              </div>
-              <p className="text-xs text-emerald-900/90 leading-relaxed">
-                Kendaraan ini dilindungi garansi resmi kilau cat &amp; hydrophobic layer dari{" "}
-                <span className="font-bold">{formatDateWib(data.warranty.startDate)}</span> sampai{" "}
-                <span className="font-bold">{formatDateWib(data.warranty.endDate)}</span>.
-                Klaim garansi berlaku di seluruh workshop resmi RB Autoluxe dengan menunjukkan nomor invoice atau kode garansi ini.
-              </p>
-              <WarrantyQrCard
-                warrantyCode={data.warranty.warrantyCode}
-                startDate={data.warranty.startDate}
-                endDate={data.warranty.endDate}
-                status={data.warranty.status}
-                compact
-              />
-            </div>
-          ) : null}
-
           {data.trackingToken ? (
-            <div className="max-w-sm print:max-w-none print:break-inside-avoid">
+            <div className="max-w-sm print:max-w-xs print:break-inside-avoid">
               <TrackingQrBadge trackingToken={data.trackingToken} compact />
             </div>
           ) : null}
 
-          {/* Periodic Maintenance Schedule Section (Bulan ke-6 & Bulan ke-12) — KHUSUS COATING & LUNAS */}
-          {!isDpView && isPaid && isCoatingOnly ? (
-            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 sm:p-5 flex flex-col gap-3">
-              <div className="flex items-center gap-2 text-indigo-900">
-                <Icon name="event_repeat" className="text-[22px] text-indigo-600" />
-                <span className="font-black text-sm uppercase tracking-wider">
-                  Jadwal Perawatan Berkala (Periodic Maintenance)
-                </span>
-              </div>
-              <p className="text-xs text-indigo-950/80">
-                Untuk mempertahankan ketahanan coating, hidrofobik maksimal, dan keabsahan garansi, disarankan melakukan perawatan berkala pada tanggal rekomendasi berikut:
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-1">
-                {/* Perawatan Bulan ke-6 */}
-                <div className="p-3.5 rounded-xl bg-white border border-indigo-100 shadow-sm flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-[10px] font-bold uppercase tracking-wider">
-                      Perawatan I (Bulan ke-6)
-                    </span>
-                    <Icon name="schedule" className="text-[16px] text-indigo-500" />
-                  </div>
-                  <p className="text-sm font-black text-indigo-950">
-                    {m6 ? formatDateWib(m6.dueDate) : "6 Bulan setelah pengerjaan"}
-                  </p>
-                  <p className="text-[11px] text-slate-500 leading-snug">
-                    Pembersihan kerak air/jamur, deep decontamination wash, serta peremajaan layer hidrofobik.
-                  </p>
-                </div>
-
-                {/* Perawatan Bulan ke-12 (1 Tahun) */}
-                <div className="p-3.5 rounded-xl bg-white border border-indigo-100 shadow-sm flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 text-[10px] font-bold uppercase tracking-wider">
-                      Perawatan II (Bulan ke-12 / 1 Thn)
-                    </span>
-                    <Icon name="verified_user" className="text-[16px] text-purple-500" />
-                  </div>
-                  <p className="text-sm font-black text-purple-950">
-                    {m12 ? formatDateWib(m12.dueDate) : "12 Bulan setelah pengerjaan"}
-                  </p>
-                  <p className="text-[11px] text-slate-500 leading-snug">
-                    Inspeksi tahunan ketebalan coating, evaluasi garansi, &amp; re-coating top protection layer.
-                  </p>
-                </div>
-              </div>
-            </div>
-          ) : null}
-
-          {/* Terms & Signatures */}
-          <div className="border-t border-slate-200 pt-6 mt-2 flex flex-col sm:flex-row items-end justify-between gap-6 text-xs text-slate-500">
+          {/* Footer Ketentuan Invoice & Tanda Tangan (Halaman 1) */}
+          <div className="border-t border-slate-200 pt-5 mt-2 print:pt-3 print:mt-1 flex flex-col sm:flex-row items-end justify-between gap-6 print:gap-4 text-xs text-slate-500 print:break-inside-avoid">
             <div className="max-w-md flex flex-col gap-1">
               <span className="font-bold text-slate-700 uppercase tracking-wider text-[10px]">
-                {isCoatingOnly ? "Ketentuan Layanan & Garansi Coating" : "Ketentuan Layanan Workshop"}
+                Ketentuan Layanan &amp; Pembayaran
               </span>
               <p className="text-[11px] leading-relaxed text-slate-500">
-                {isCoatingOnly ? (
-                  <>
-                    1. Garansi mencakup pengelupasan lapisan coating dan penurunan signifikan efek tolak air (hydrophobic).
-                    <br />
-                    2. Hindari mencuci kendaraan dengan sampo cuci piring/deterjen keras atau spons kasar.
-                    <br />
-                    3. Invoice digital ini merupakan bukti pembayaran sah workshop resmi RB Autoluxe.
-                  </>
-                ) : (
-                  <>
-                    1. Harap periksa kondisi kendaraan bersama petugas sebelum meninggalkan area workshop.
-                    <br />
-                    2. Barang berharga di dalam kendaraan menjadi tanggung jawab pemilik kendaraan.
-                    <br />
-                    3. Invoice digital ini merupakan bukti pembayaran sah workshop resmi RB Autoluxe.
-                  </>
-                )}
+                1. Harap periksa kondisi kendaraan bersama petugas sebelum meninggalkan area workshop.
+                <br />
+                2. Barang berharga di dalam kendaraan menjadi tanggung jawab pemilik kendaraan.
+                <br />
+                3. Invoice digital ini merupakan bukti pembayaran sah workshop resmi RB Autoluxe.
               </p>
             </div>
 
             <div className="flex items-center gap-8 text-center shrink-0">
-              <div className="flex flex-col items-center gap-10">
+              <div className="flex flex-col items-center gap-10 print:gap-8">
                 <span className="text-[10px] uppercase font-bold text-slate-400">
                   Pelanggan
                 </span>
@@ -747,7 +656,7 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
                   {data.customerName || "Pelanggan"}
                 </span>
               </div>
-              <div className="flex flex-col items-center gap-10">
+              <div className="flex flex-col items-center gap-10 print:gap-8">
                 <span className="text-[10px] uppercase font-bold text-slate-400">
                   Workshop Manager
                 </span>
@@ -758,6 +667,120 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
             </div>
           </div>
         </div>
+
+        {/* HALAMAN 2: Khusus Coating Lunas — Sertifikat Garansi Resmi & Jadwal Maintenance */}
+        {!isDpView && isPaid && isCoatingOnly && data.warranty ? (
+          <div className="bg-white rounded-[10px] shadow-lg border border-border p-6 sm:p-10 flex flex-col gap-5 mt-6 print:mt-0 print:rounded-none print:shadow-none print:border-none print:p-3 print:gap-4 print:break-before-page text-slate-800 [print-color-adjust:exact]">
+            <div className="flex items-center justify-between gap-4 border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-3">
+                <img
+                  src="/templates/rba-logo.svg"
+                  alt="RB Auto Luxe"
+                  className="h-9 w-auto object-contain object-left"
+                />
+                <div>
+                  <p className="text-xs font-black uppercase tracking-wider text-slate-900">
+                    Sertifikat Garansi &amp; Kartu Perawatan Coating
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {data.branchName} • Ref Invoice {data.invoiceNumber}
+                  </p>
+                </div>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-emerald-600 text-white font-mono font-bold text-xs">
+                {data.warranty.warrantyCode}
+              </span>
+            </div>
+
+            <div className="rounded-2xl border-2 border-emerald-300 bg-gradient-to-r from-emerald-50/90 via-teal-50/60 to-emerald-50/90 p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2 text-emerald-800">
+                  <Icon name="verified" className="text-[22px] text-emerald-600" />
+                  <span className="font-black text-sm uppercase tracking-wider">
+                    Sertifikat Garansi Resmi (Warranty Certificate)
+                  </span>
+                </div>
+                <span className="text-xs font-bold text-emerald-800">
+                  {data.vehicleModel || "-"} ({data.licensePlate})
+                </span>
+              </div>
+              <p className="text-xs text-emerald-900/90 leading-relaxed">
+                Kendaraan ini dilindungi garansi resmi kilau cat &amp; hydrophobic layer dari{" "}
+                <span className="font-bold">{formatDateWib(data.warranty.startDate)}</span> sampai{" "}
+                <span className="font-bold">{formatDateWib(data.warranty.endDate)}</span>.
+                Klaim garansi berlaku di seluruh workshop resmi RB Autoluxe dengan menunjukkan kartu ini atau scan QR garansi.
+              </p>
+              <WarrantyQrCard
+                warrantyCode={data.warranty.warrantyCode}
+                startDate={data.warranty.startDate}
+                endDate={data.warranty.endDate}
+                status={data.warranty.status}
+                compact
+              />
+            </div>
+
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 flex flex-col gap-3">
+              <div className="flex items-center gap-2 text-indigo-900">
+                <Icon name="event_repeat" className="text-[20px] text-indigo-600" />
+                <span className="font-black text-sm uppercase tracking-wider">
+                  Jadwal Perawatan Berkala (Periodic Maintenance)
+                </span>
+              </div>
+              <p className="text-xs text-indigo-950/80">
+                Untuk mempertahankan ketahanan coating, efek hidrofobik maksimal, dan keabsahan garansi, lakukan perawatan berkala tiap 6 bulan (toleransi keterlambatan maksimal 14 hari):
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl bg-white border border-indigo-100 flex flex-col gap-1">
+                  <span className="self-start px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-[10px] font-bold uppercase tracking-wider">
+                    Perawatan I (Bulan ke-6)
+                  </span>
+                  <p className="text-sm font-black text-indigo-950">
+                    {m6 ? formatDateWib(m6.dueDate) : "6 Bulan setelah pengerjaan"}
+                  </p>
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    Pembersihan kerak air/jamur, deep decontamination wash, serta peremajaan layer hidrofobik.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-xl bg-white border border-indigo-100 flex flex-col gap-1">
+                  <span className="self-start px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 text-[10px] font-bold uppercase tracking-wider">
+                    Perawatan II (Bulan ke-12 / 1 Thn)
+                  </span>
+                  <p className="text-sm font-black text-purple-950">
+                    {m12 ? formatDateWib(m12.dueDate) : "12 Bulan setelah pengerjaan"}
+                  </p>
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    Inspeksi tahunan ketebalan coating, evaluasi garansi, &amp; re-coating top protection layer.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-4 flex flex-col sm:flex-row items-end justify-between gap-4 text-xs text-slate-500">
+              <div className="max-w-md flex flex-col gap-1">
+                <span className="font-bold text-slate-700 uppercase tracking-wider text-[10px]">
+                  Ketentuan Garansi Coating
+                </span>
+                <p className="text-[11px] leading-relaxed text-slate-500">
+                  1. Garansi mencakup pengelupasan lapisan coating dan penurunan signifikan efek tolak air (hydrophobic).
+                  <br />
+                  2. Hindari mencuci kendaraan dengan sampo cuci piring/deterjen keras atau spons kasar.
+                  <br />
+                  3. Scan QR Garansi di atas kapan saja untuk melihat logbook siklus perawatan 6 bulanan lengkap.
+                </p>
+              </div>
+              <div className="flex flex-col items-center gap-8 text-center shrink-0">
+                <span className="text-[10px] uppercase font-bold text-slate-400">
+                  Pengesahan QC / Workshop Manager
+                </span>
+                <span className="font-semibold text-slate-800 border-t border-slate-300 pt-1 px-5">
+                  RB Autoluxe Official
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </main>
       )}
 

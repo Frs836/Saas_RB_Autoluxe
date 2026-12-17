@@ -24,52 +24,156 @@ export const SWIRL_OPTIONS = ["Ringan", "Sedang", "Berat"] as const;
 export const CONTAMINANT_OPTIONS = ["Bersih", "Aspal", "Iron"] as const;
 export const WARRANTY_AFTER_OPTIONS = ["Aktif", "Bersyarat", "Selesai"] as const;
 
+export const DEFAULT_PUBLIC_WEB_URL = "https://rb-autoluxe-public.vercel.app";
+
+export function getPublicWebBaseUrl(): string {
+  const envUrl = process.env.NEXT_PUBLIC_PUBLIC_WEB_URL?.trim().replace(/\/$/, "");
+  return envUrl || DEFAULT_PUBLIC_WEB_URL;
+}
+
+export type WorkflowPhase =
+  | "queued"
+  | "in_progress"
+  | "qc_review"
+  | "completed"
+  | "menunggu_diambil"
+  | "diserahkan";
+
+export interface WorkflowStep {
+  id: string;
+  label: string;
+  phase: WorkflowPhase;
+}
+
+export const WORKFLOW_PHASE_OPTIONS: ReadonlyArray<{ value: WorkflowPhase; label: string }> = [
+  { value: "queued", label: "Antri (Awal)" },
+  { value: "in_progress", label: "Proses Pengerjaan" },
+  { value: "qc_review", label: "QC Review" },
+  { value: "completed", label: "Selesai Pengerjaan" },
+  { value: "menunggu_diambil", label: "Siap Diambil" },
+  { value: "diserahkan", label: "Diserahkan" },
+];
+
+export const DEFAULT_WASH_WORKFLOW_STEPS: WorkflowStep[] = [
+  { id: "queued", label: "Antri", phase: "queued" },
+  { id: "wash", label: "Pencucian", phase: "in_progress" },
+  { id: "dry", label: "Pengeringan", phase: "in_progress" },
+  { id: "done", label: "Selesai", phase: "completed" },
+  { id: "pickup", label: "Siap Diambil", phase: "menunggu_diambil" },
+];
+
+export const DEFAULT_COATING_WORKFLOW_STEPS: WorkflowStep[] = [
+  { id: "queued", label: "Antri", phase: "queued" },
+  { id: "prep", label: "Persiapan Cat", phase: "in_progress" },
+  { id: "coating", label: "Coating", phase: "in_progress" },
+  { id: "curing", label: "Curing", phase: "in_progress" },
+  { id: "qc", label: "QC Review", phase: "qc_review" },
+  { id: "done", label: "Selesai", phase: "completed" },
+  { id: "pickup", label: "Siap Diambil", phase: "menunggu_diambil" },
+];
+
+export type DetectedServiceCategory =
+  | "coating_graphene"
+  | "coating_premium"
+  | "coating_light"
+  | "maintenance_coating"
+  | "detailing"
+  | "wash_premium"
+  | "wash_basic";
+
+/**
+ * Selaras 100% dengan SQL detect_service_category(text).
+ */
+export function detectServiceCategory(name: string | null | undefined): DetectedServiceCategory {
+  const pkg = (name ?? "").trim().toLowerCase();
+  if (!pkg) return "wash_basic";
+  if (pkg.includes("maintenance coating") || pkg.includes("maintenance")) {
+    return "maintenance_coating";
+  }
+  if (pkg.includes("graphene package") || pkg.includes("graphene") || pkg.includes("5 layer")) {
+    return "coating_graphene";
+  }
+  if (pkg.includes("premium package") || pkg.includes("3 layer") || pkg.includes("nano ceramic")) {
+    return "coating_premium";
+  }
+  if (pkg.includes("light package") || pkg.includes("2 layer") || pkg.includes("coating") || pkg.includes("ceramic")) {
+    return "coating_light";
+  }
+  if (pkg.includes("premium wash")) return "wash_premium";
+  if (
+    pkg.includes("detailing") ||
+    pkg.includes("polish") ||
+    pkg.includes("poles") ||
+    pkg.includes("anti karat") ||
+    pkg.includes("jamur") ||
+    pkg.includes("interior") ||
+    pkg.includes("engine") ||
+    pkg.includes("fogging")
+  ) {
+    return "detailing";
+  }
+  return "wash_basic";
+}
+
+export function categoryNeedsQc(cat: DetectedServiceCategory): boolean {
+  return cat === "coating_graphene" || cat === "coating_premium" || cat === "coating_light";
+}
+
+/**
+ * Deteksi kategori order dari gabungan service_package & seluruh item order.
+ * Jika salah satu item adalah paket Coating utama, order tetap masuk kategori Coating (wajib QC & berhak garansi).
+ */
+export function detectOrderServiceCategory(
+  servicePackage: string | null | undefined,
+  itemNames?: Array<string | null | undefined>,
+): DetectedServiceCategory {
+  const candidates = [...(itemNames ?? []), servicePackage];
+  let best: DetectedServiceCategory | null = null;
+  const prio: Record<DetectedServiceCategory, number> = {
+    coating_graphene: 7,
+    coating_premium: 6,
+    coating_light: 5,
+    maintenance_coating: 4,
+    detailing: 3,
+    wash_premium: 2,
+    wash_basic: 1,
+  };
+  for (const c of candidates) {
+    if (!c) continue;
+    const cat = detectServiceCategory(c);
+    if (!best || prio[cat] > prio[best]) {
+      best = cat;
+    }
+  }
+  return best ?? "wash_basic";
+}
+
 /**
  * Deteksi di sisi client apakah nama layanan termasuk paket Coating utama
  * (mengecualikan Maintenance Coating).
  */
 export function isCoatingServiceName(name: string | null | undefined): boolean {
-  const lower = (name ?? "").toLowerCase();
-  if (!lower) return false;
-  if (lower.includes("maintenance")) return false;
-  return (
-    lower.includes("graphene package") ||
-    lower.includes("premium package") ||
-    lower.includes("light package") ||
-    lower.includes("graphene") ||
-    lower.includes("ceramic") ||
-    lower.includes("coating")
-  );
+  return categoryNeedsQc(detectServiceCategory(name));
 }
 
 /**
  * Membentuk payload QR Garansi:
- * - Jika NEXT_PUBLIC_PUBLIC_WEB_URL sudah diset, hasilkan URL lengkap Web Publik:
- *   https://<domain>/?garansi=WRT-XXXX#garansi
- * - Jika belum diset (sebelum hosting), gunakan kode WRT-XXXX langsung (tetap terbaca scanner OS).
+ * Selalu memakai URL Web Publik (default: https://rb-autoluxe-public.vercel.app/?garansi=WRT-XXXX#garansi).
  */
 export function buildWarrantyQrValue(warrantyCode: string): string {
   const code = warrantyCode.trim().toUpperCase();
-  const base = process.env.NEXT_PUBLIC_PUBLIC_WEB_URL?.trim().replace(/\/$/, "");
-  if (base) {
-    return `${base}/?garansi=${encodeURIComponent(code)}#garansi`;
-  }
-  return code;
+  const base = getPublicWebBaseUrl();
+  return `${base}/?garansi=${encodeURIComponent(code)}#garansi`;
 }
 
 /**
  * Membentuk payload QR Lacak Antrean:
- * - Jika NEXT_PUBLIC_PUBLIC_WEB_URL sudah diset, hasilkan URL lengkap Web Publik:
- *   https://<domain>/?lacak=RBA-XXXX#lacak
- * - Jika belum diset (sebelum hosting), gunakan kode RBA-XXXX langsung.
+ * Selalu memakai URL Web Publik (default: https://rb-autoluxe-public.vercel.app/?lacak=TOKEN#lacak).
  */
 export function buildTrackingQrValue(trackingToken: string): string {
   const token = trackingToken.trim().toUpperCase();
-  const base = process.env.NEXT_PUBLIC_PUBLIC_WEB_URL?.trim().replace(/\/$/, "");
-  if (base) {
-    return `${base}/?lacak=${encodeURIComponent(token)}#lacak`;
-  }
-  return token;
+  const base = getPublicWebBaseUrl();
+  return `${base}/?lacak=${encodeURIComponent(token)}#lacak`;
 }
 
 /**

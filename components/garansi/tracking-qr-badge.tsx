@@ -68,7 +68,7 @@ export function TrackingQrBadge({ trackingToken, compact = false }: Props) {
         <button
           type="button"
           onClick={copyCode}
-          className="mt-1 self-start inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-brand-200 text-[11px] font-semibold text-brand-800 hover:bg-brand-50"
+          className="mt-1 self-start inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-brand-200 text-[11px] font-semibold text-brand-800 hover:bg-brand-50 print:hidden"
         >
           <Icon name={copied ? "check" : "content_copy"} className="text-[13px]" />
           {copied ? "Disalin" : qrValue.startsWith("http") ? "Salin Link Lacak" : "Salin Kode"}

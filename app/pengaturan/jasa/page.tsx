@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { BottomNav } from "@/components/dashboard/bottom-nav";
 import { SubPageHeader } from "@/components/pos/sub-page-header";
 import { ServiceManager, type ServiceRow } from "@/components/pos/service-manager";
+import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/rbac-guard";
 
 
@@ -17,15 +18,15 @@ export default async function ServiceSettingsPage() {
   const session = await requirePermission("services.manage");
 
   const supabase = await createClient();
-  const { data } = await supabase
+  const { data } = await (supabase as any)
     .from("services")
     .select(
-      "id, name, category, price_s, price_m, price_l, price_xl, price_motor, price_motor_s, price_motor_m, price_motor_l, price_motor_xl, is_addon, is_active, updated_at",
+      "id, name, category, price_s, price_m, price_l, price_xl, price_motor, price_motor_s, price_motor_m, price_motor_l, price_motor_xl, is_addon, is_active, workflow_role, workflow_steps, updated_at",
     )
     .order("category", { ascending: true })
     .order("name", { ascending: true });
 
-  const services: ServiceRow[] = (data ?? []).map((row) => ({
+  const services: ServiceRow[] = ((data as Array<Record<string, unknown>>) ?? []).map((row) => ({
     id: row.id as string,
     name: (row.name as string) ?? "",
     category: (row.category as string) ?? "wash",
@@ -40,7 +41,11 @@ export default async function ServiceSettingsPage() {
     priceMotorXL: Number(row.price_motor_xl ?? 0),
     isAddon: Boolean(row.is_addon),
     isActive: Boolean(row.is_active),
+    workflowRole: row.workflow_role === "addon_no_step" ? "addon_no_step" : "main_workflow",
+    workflowSteps: Array.isArray(row.workflow_steps) ? (row.workflow_steps as ServiceRow["workflowSteps"]) : [],
   }));
+
+  const canManageWorkflow = can(session.role, "services.workflow_manage", session.permissions);
 
   if (services.length === 0) {
     return (
@@ -59,7 +64,7 @@ export default async function ServiceSettingsPage() {
   return (
     <div className="flex flex-col w-full min-h-screen pb-nav-plain lg:pb-8">
       <SubPageHeader title="Kelola Jasa POS" backHref="/dashboard" />
-      <ServiceManager initialServices={services} />
+      <ServiceManager initialServices={services} canManageWorkflow={canManageWorkflow} />
       <BottomNav role={session.role} />
     </div>
   );

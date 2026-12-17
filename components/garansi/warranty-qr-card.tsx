@@ -119,7 +119,7 @@ export function WarrantyQrCard({
           </span>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+        <div className="flex flex-wrap items-center gap-1.5 mt-1 print:hidden">
           <button
             type="button"
             onClick={() => copyText("code")}

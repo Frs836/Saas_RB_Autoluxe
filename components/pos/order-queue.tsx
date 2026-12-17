@@ -8,6 +8,11 @@ import { formatRupiah, formatTimeWib, formatDateWib } from "@/lib/format";
 import { PAYMENT_LABELS, whatsappLink } from "@/lib/pos";
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
+import {
+  categoryNeedsQc,
+  detectOrderServiceCategory,
+  type WorkflowStep,
+} from "@/lib/coating-passport";
 import { OrderPaymentModal, type PayableOrder } from "@/components/pos/order-payment-modal";
 import { CancelOrderModal, type CancellableOrder } from "@/components/pos/cancel-order-modal";
 import { FixPaymentMethodModal, type PaymentFixOrder } from "@/components/pos/fix-payment-method-modal";
@@ -16,6 +21,7 @@ import { useToast } from "@/components/toast";
 import {
   applyOrderStatusAction,
   advanceHandoverAction,
+  advanceOrderWorkflowStepAction,
   startOrderWorkAction,
   cancelOrderAction,
 } from "@/app/actions/order-status";
@@ -50,6 +56,9 @@ export type QueueOrder = {
   cancelled_at?: string | null;
   cancel_stage?: string | null;
   branch_id: string | null;
+  order_notes?: string | null;
+  workflow_steps?: WorkflowStep[] | null;
+  current_step_index?: number | null;
   team: TeamMember[];
 };
 
@@ -80,20 +89,11 @@ const TRANSITIONS: Record<string, { status: string; label: string; icon: string;
 
 const STATUS_SERAH_TERIMA = new Set(["menunggu_diambil", "diserahkan"]);
 
-// Deteksi kategori layanan - sama dengan logic di tracking page dan database
+// Deteksi kategori layanan - selaras dengan SQL detect_service_category & Coating Passport
 function detectCat(servicePackage: string | null): "wash" | "detailing" | "coating" {
-  const pkg = (servicePackage ?? "").toLowerCase().trim();
-  // Coating - exact names first
-  if (pkg === "graphene package" || pkg.includes("graphene")) return "coating";
-  if (pkg === "premium package"  || pkg === "light package")   return "coating";
-  if (pkg.includes("coating") || pkg.includes("ceramic") || pkg.includes("nano") || pkg.includes("layer")) return "coating";
-  // Wash - dicek sebelum detailing agar "Wash Poles" atau "Cuci & Interior" tetap WASH!
-  if (pkg.includes("wash") || pkg.includes("cuci")) return "wash";
-  // Detailing (murni detailing tanpa kata wash)
-  if (pkg === "full package" || pkg.includes("full package")) return "detailing";
-  if (pkg === "interior" || pkg === "polish")                  return "detailing";
-  if (pkg.includes("detailing") || pkg.includes("interior"))   return "detailing";
-  if (pkg.includes("polish") || pkg.includes("poles") || pkg.includes("compound")) return "detailing";
+  const cat = detectOrderServiceCategory(servicePackage);
+  if (categoryNeedsQc(cat)) return "coating";
+  if (cat === "detailing" || cat === "maintenance_coating") return "detailing";
   return "wash";
 }
 
@@ -184,6 +184,7 @@ export function OrderQueue({
   canManage,
   canStartWork,
   canRecordPayment = false,
+  canFixPaymentMethod = false,
   canDeletePermanent = false,
   role,
 }: {
@@ -191,6 +192,7 @@ export function OrderQueue({
   canManage: boolean;
   canStartWork?: boolean;
   canRecordPayment?: boolean;
+  canFixPaymentMethod?: boolean;
   canDeletePermanent?: boolean;
   role: string;
 }) {
@@ -305,7 +307,7 @@ export function OrderQueue({
   async function handleExportExcel() {
     const XLSX = await import("xlsx");
     const rows = [
-      ["No Order", "Tanggal", "Jam WIB", "Plat Nomor", "Model", "Layanan", "Status", "Pembayaran", "Metode", "Total", "Dibayar", "Pelanggan", "Alasan Batal"],
+      ["No Order", "Tanggal", "Jam WIB", "Plat Nomor", "Model", "Layanan", "Status", "Pembayaran", "Metode", "Total", "Dibayar", "Pelanggan", "Keterangan", "Alasan Batal"],
       ...filtered.map((o) => [
         o.order_number,
         formatDateWib(o.created_at),
@@ -319,6 +321,7 @@ export function OrderQueue({
         Number(o.total_price ?? 0),
         Number(o.paid_amount ?? 0),
         isStaff ? "Disembunyikan" : (o.customer_name ?? "-"),
+        o.order_notes ?? "",
         o.cancellation_reason ?? "",
       ]),
     ];
@@ -347,12 +350,14 @@ export function OrderQueue({
     router.refresh();
   }
 
-  async function transition(order: QueueOrder, status: string) {
+  async function transition(order: QueueOrder, status: string, targetStepIndex?: number) {
     setBusyId(order.id);
     setError(null);
     type OrderStatus = "queued" | "in_progress" | "qc_review" | "completed" | "cancelled" | "menunggu_pembayaran" | "menunggu_diambil" | "diserahkan";
     let result;
-    if (STATUS_SERAH_TERIMA.has(status)) {
+    if (typeof targetStepIndex === "number") {
+      result = await advanceOrderWorkflowStepAction(order.id, targetStepIndex);
+    } else if (STATUS_SERAH_TERIMA.has(status)) {
       result = await advanceHandoverAction(order.id, status as "menunggu_diambil" | "diserahkan");
     } else {
       result = await applyOrderStatusAction(order.id, status as OrderStatus);
@@ -785,6 +790,17 @@ export function OrderQueue({
                       <p className="font-caption text-caption text-primary mt-0.5 truncate lg:whitespace-normal">
                         {order.service_package ?? "Paket layanan"}
                       </p>
+                      {order.order_notes && (
+                        <p className="font-caption text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded-[6px] px-2 py-1 mt-1 line-clamp-2">
+                          Catatan: {order.order_notes}
+                        </p>
+                      )}
+                      {Array.isArray(order.workflow_steps) && order.workflow_steps.length > 0 && order.status !== "cancelled" && (
+                        <p className="font-micro-badge text-[10px] text-indigo-700 mt-1 flex items-center gap-1">
+                          <Icon name="alt_route" className="text-[12px]" />
+                          Tahap: {order.workflow_steps[Math.min(Math.max(0, order.current_step_index ?? 0), order.workflow_steps.length - 1)]?.label ?? "-"}
+                        </p>
+                      )}
                       <p className="font-caption text-caption text-text-muted mt-0.5 truncate lg:whitespace-normal">
                         {!isStaff
                           ? order.customer_name
@@ -852,7 +868,7 @@ export function OrderQueue({
                           <span className="font-caption text-caption text-text-secondary">
                             {PAYMENT_LABELS[order.payment_method] ?? order.payment_method}
                           </span>
-                          {(canRecordPayment || canManage) && order.status !== "cancelled" && (
+                          {canFixPaymentMethod && order.status !== "cancelled" && (
                             <button
                               type="button"
                               onClick={() =>
@@ -932,27 +948,46 @@ export function OrderQueue({
                     {/* manager: status transition buttons */}
                     {canManage && actions.length > 0 && (
                       <div className="flex flex-1 gap-2">
-                        {actions.map((action) => (
-                          <button
-                            key={action.status}
-                            type="button"
-                            disabled={busy || (perluTeknisi && action.status === "in_progress")}
-                            title={
-                              perluTeknisi && action.status === "in_progress"
-                                ? "Pilih teknisi dulu sebelum memulai pengerjaan."
-                                : undefined
-                            }
-                            onClick={() => transition(order, action.status)}
-                            className={`flex-1 min-h-[44px] px-3 rounded-[8px] font-caption text-caption font-semibold flex items-center justify-center gap-1 transition-colors duration-150 disabled:opacity-50 ${
-                              action.cls ?? (action.status === "completed"
-                                ? "bg-success-surface text-success-text border border-emerald-200"
-                                : "bg-primary hover:bg-primary-hover text-white")
-                            }`}
-                          >
-                            <Icon name={action.icon} className="text-[18px]" />
-                            {action.label}
-                          </button>
-                        ))}
+                        {(() => {
+                          const steps = Array.isArray(order.workflow_steps) ? order.workflow_steps : [];
+                          const curIdx = Math.min(Math.max(0, order.current_step_index ?? 0), Math.max(0, steps.length - 1));
+                          const nextStep = steps.length > 0 && curIdx + 1 < steps.length ? steps[curIdx + 1] : null;
+                          // Jika sedang dalam fase in_progress dan punya sub-step berikutnya, tawarkan tombol "Lanjut: <Step>"
+                          if (order.status === "in_progress" && nextStep && (nextStep.phase === "in_progress" || nextStep.phase === "qc_review" || nextStep.phase === "completed")) {
+                            return (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => transition(order, nextStep.phase, curIdx + 1)}
+                                className="flex-1 min-h-[44px] px-3 rounded-[8px] font-caption text-caption font-semibold flex items-center justify-center gap-1 transition-colors duration-150 disabled:opacity-50 bg-primary hover:bg-primary-hover text-white"
+                              >
+                                <Icon name={nextStep.phase === "qc_review" ? "fact_check" : "arrow_forward"} className="text-[18px]" />
+                                Lanjut: {nextStep.label}
+                              </button>
+                            );
+                          }
+                          return actions.map((action) => (
+                            <button
+                              key={action.status}
+                              type="button"
+                              disabled={busy || (perluTeknisi && action.status === "in_progress")}
+                              title={
+                                perluTeknisi && action.status === "in_progress"
+                                  ? "Pilih teknisi dulu sebelum memulai pengerjaan."
+                                  : undefined
+                              }
+                              onClick={() => transition(order, action.status)}
+                              className={`flex-1 min-h-[44px] px-3 rounded-[8px] font-caption text-caption font-semibold flex items-center justify-center gap-1 transition-colors duration-150 disabled:opacity-50 ${
+                                action.cls ?? (action.status === "completed"
+                                  ? "bg-success-surface text-success-text border border-emerald-200"
+                                  : "bg-primary hover:bg-primary-hover text-white")
+                              }`}
+                            >
+                              <Icon name={action.icon} className="text-[18px]" />
+                              {action.label}
+                            </button>
+                          ));
+                        })()}
                       </div>
                     )}
 

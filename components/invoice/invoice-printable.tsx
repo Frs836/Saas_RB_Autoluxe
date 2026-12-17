@@ -11,6 +11,7 @@ import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { TrackingQrBadge } from "@/components/garansi/tracking-qr-badge";
 import { WarrantyQrCard } from "@/components/garansi/warranty-qr-card";
+import { categoryNeedsQc, detectOrderServiceCategory } from "@/lib/coating-passport";
 
 export type InvoicePaymentItem = {
   id: string;
@@ -192,25 +193,11 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
   const pkgLower = (data.servicePackage || "").toLowerCase();
 
   // Khusus Coating saja yang mendapatkan Garansi Resmi dan Jadwal Maintenance Berkala
-  // Jasa lain (Wash, Polish / Poles, Detailing, Jamur Kaca, dll) TIDAK memiliki jadwal perawatan berkala & garansi
-  const isNonCoating =
-    pkgLower.includes("wash") ||
-    pkgLower.includes("cuci") ||
-    pkgLower.includes("polish") ||
-    pkgLower.includes("poles") ||
-    pkgLower.includes("detailing") ||
-    pkgLower.includes("interior") ||
-    pkgLower.includes("engine") ||
-    pkgLower.includes("jamur");
-
-  const isCoatingOnly =
-    !isNonCoating &&
-    (pkgLower.includes("coating") ||
-      pkgLower.includes("ceramic") ||
-      pkgLower.includes("graphene") ||
-      pkgLower.includes("liquid glass") ||
-      pkgLower.includes("nano") ||
-      Boolean(data.warranty));
+  const detectedCat = detectOrderServiceCategory(
+    data.servicePackage,
+    data.items.map((it) => it.name),
+  );
+  const isCoatingOnly = categoryNeedsQc(detectedCat) || Boolean(data.warranty);
 
   const m6 = isCoatingOnly
     ? data.maintenanceSchedules.find((s) => s.scheduleType === "6_month")
@@ -402,7 +389,7 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
       ) : (
         /* Main Printable A4 Document Sheet (Kop Surat Resmi RB Autoluxe) */
         <main className="max-w-4xl mx-auto my-6 px-4 print:max-w-none print:m-0 print:p-0">
-        <div className="bg-white rounded-[10px] shadow-lg border border-border p-6 sm:p-10 flex flex-col gap-6 print:rounded-none print:shadow-none print:border-none print:p-6 text-slate-800 [print-color-adjust:exact]">
+        <div className="bg-white rounded-[10px] shadow-lg border border-border p-6 sm:p-10 flex flex-col gap-6 print:rounded-none print:shadow-none print:border-none print:p-3 print:gap-3 text-slate-800 [print-color-adjust:exact]">
           {/* Header Kop Surat Resmi RB Autoluxe */}
           <div className="flex flex-col gap-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -670,7 +657,7 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
           ) : null}
 
           {data.trackingToken ? (
-            <div className="max-w-sm">
+            <div className="max-w-sm print:max-w-none print:break-inside-avoid">
               <TrackingQrBadge trackingToken={data.trackingToken} compact />
             </div>
           ) : null}

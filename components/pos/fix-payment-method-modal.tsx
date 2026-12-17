@@ -10,6 +10,8 @@ export type PaymentFixOrder = {
   id: string;
   order_number: string;
   payment_method?: string | null;
+  paymentId?: string | null;
+  paymentLabel?: string | null;
 };
 
 export function FixPaymentMethodModal({
@@ -53,6 +55,7 @@ export function FixPaymentMethodModal({
       p_order_id: order.id,
       p_new_method: newMethod,
       p_reason: reason.trim(),
+      p_order_payment_id: order.paymentId ?? null,
     });
     setLoading(false);
     if (rpcErr) {
@@ -74,6 +77,11 @@ export function FixPaymentMethodModal({
             <h3 className="font-body-bold text-body-bold text-text-primary">
               Ubah Metode Pembayaran
             </h3>
+            {order.paymentLabel ? (
+              <p className="font-caption text-[11px] text-brand-700 font-semibold">
+                Transaksi: {order.paymentLabel}
+              </p>
+            ) : null}
             <p className="font-caption text-caption text-text-muted">
               Saat ini: {PAYMENT_LABELS[order.payment_method ?? ""] ?? (order.payment_method || "-")}
             </p>

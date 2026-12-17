@@ -182,9 +182,11 @@ export function buildReceiptText(params: {
 }
 
 export function publicTrackingUrl(token: string): string {
-  const base = process.env.NEXT_PUBLIC_PUBLIC_WEB_URL?.trim().replace(/\/$/, "");
-  if (!base || !token) return "";
-  return `${base}/tracking/${encodeURIComponent(token)}`;
+  if (!token) return "";
+  const base =
+    process.env.NEXT_PUBLIC_PUBLIC_WEB_URL?.trim().replace(/\/$/, "") ||
+    "https://rb-autoluxe-public.vercel.app";
+  return `${base}/?lacak=${encodeURIComponent(token.trim().toUpperCase())}#lacak`;
 }
 
 export function publicTrackingHint(token: string): string {

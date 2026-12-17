@@ -38,6 +38,7 @@ export type CreateOrderParams = {
   p_vin?: string | null;
   p_initial_odometer_km?: number | null;
   p_application_areas?: string[] | null;
+  p_order_notes?: string | null;
 };
 
 export type CreateOrderResult =

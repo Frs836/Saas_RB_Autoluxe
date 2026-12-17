@@ -6,6 +6,13 @@ import { CATEGORY_ICONS, CATEGORY_LABELS } from "@/lib/pos";
 import { formatRupiah } from "@/lib/format";
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
+import {
+  DEFAULT_COATING_WORKFLOW_STEPS,
+  DEFAULT_WASH_WORKFLOW_STEPS,
+  WORKFLOW_PHASE_OPTIONS,
+  type WorkflowPhase,
+  type WorkflowStep,
+} from "@/lib/coating-passport";
 
 export type ServiceRow = {
   id: string;
@@ -22,6 +29,8 @@ export type ServiceRow = {
   priceMotorXL: number;
   isAddon: boolean;
   isActive: boolean;
+  workflowRole?: "main_workflow" | "addon_no_step";
+  workflowSteps?: WorkflowStep[];
 };
 
 type Draft = Omit<ServiceRow, "id">;
@@ -64,8 +73,10 @@ const HARGA: { key: keyof Draft; label: string; grup: string }[] = [
  */
 export function ServiceManager({
   initialServices,
+  canManageWorkflow = false,
 }: {
   initialServices: ServiceRow[];
+  canManageWorkflow?: boolean;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [services, setServices] = useState<ServiceRow[]>(initialServices);
@@ -78,6 +89,82 @@ export function ServiceManager({
   const [sibuk, setSibuk] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sukses, setSukses] = useState<string | null>(null);
+  const [wfService, setWfService] = useState<ServiceRow | null>(null);
+  const [wfRole, setWfRole] = useState<"main_workflow" | "addon_no_step">("main_workflow");
+  const [wfSteps, setWfSteps] = useState<WorkflowStep[]>([]);
+  const [wfNewLabel, setWfNewLabel] = useState("");
+  const [wfNewPhase, setWfNewPhase] = useState<WorkflowPhase>("in_progress");
+  const [wfSaving, setWfSaving] = useState(false);
+  const [wfError, setWfError] = useState<string | null>(null);
+
+  function bukaWorkflowModal(row: ServiceRow) {
+    setWfService(row);
+    const role = row.workflowRole === "addon_no_step" ? "addon_no_step" : "main_workflow";
+    setWfRole(role);
+    setWfSteps(
+      row.workflowSteps && row.workflowSteps.length > 0
+        ? row.workflowSteps.map((s) => ({ ...s }))
+        : row.category === "coating"
+          ? DEFAULT_COATING_WORKFLOW_STEPS.map((s) => ({ ...s }))
+          : DEFAULT_WASH_WORKFLOW_STEPS.map((s) => ({ ...s })),
+    );
+    setWfNewLabel("");
+    setWfNewPhase("in_progress");
+    setWfError(null);
+  }
+
+  function addManualWfStep() {
+    const lbl = wfNewLabel.trim();
+    if (!lbl) return;
+    setWfSteps((prev) => [
+      ...prev,
+      { id: `step_${Date.now()}_${prev.length}`, label: lbl, phase: wfNewPhase },
+    ]);
+    setWfNewLabel("");
+  }
+
+  function moveWfStep(idx: number, dir: -1 | 1) {
+    setWfSteps((prev) => {
+      const next = [...prev];
+      const tgt = idx + dir;
+      if (tgt < 0 || tgt >= next.length) return prev;
+      [next[idx], next[tgt]] = [next[tgt], next[idx]];
+      return next;
+    });
+  }
+
+  async function simpanWorkflow() {
+    if (!wfService) return;
+    if (wfRole === "main_workflow" && wfSteps.length === 0) {
+      setWfError("Minimal harus ada 1 step pengerjaan untuk jasa utama.");
+      return;
+    }
+    setWfSaving(true);
+    setWfError(null);
+    const { error: rpcErr } = await (supabase as any).rpc("update_service_workflow", {
+      p_service_id: wfService.id,
+      p_workflow_role: wfRole,
+      p_workflow_steps: wfRole === "addon_no_step" ? [] : wfSteps,
+    });
+    setWfSaving(false);
+    if (rpcErr) {
+      setWfError(rpcErr.message);
+      return;
+    }
+    setServices((prev) =>
+      prev.map((s) =>
+        s.id === wfService.id
+          ? {
+              ...s,
+              workflowRole: wfRole,
+              workflowSteps: wfRole === "addon_no_step" ? [] : wfSteps,
+            }
+          : s,
+      ),
+    );
+    setSukses(`Workflow "${wfService.name}" diperbarui.`);
+    setWfService(null);
+  }
 
   // Realtime: kanal services perubahan katalog, termasuk yang ditulis dari
   // perangkat lain. Payload dipetakan ulang karena bentuknya sama dengan baris
@@ -105,6 +192,8 @@ export function ServiceManager({
             priceMotorXL: Number(next.price_motor_xl ?? 0),
             isAddon: Boolean(next.is_addon),
             isActive: Boolean(next.is_active),
+            workflowRole: next.workflow_role === "addon_no_step" ? "addon_no_step" : "main_workflow",
+            workflowSteps: Array.isArray(next.workflow_steps) ? (next.workflow_steps as WorkflowStep[]) : [],
           };
           setServices((prev) => {
             const ada = prev.some((s) => s.id === baru.id);
@@ -473,7 +562,19 @@ export function ServiceManager({
             })}
           </div>
 
-          <div className="flex gap-2 pt-1">
+          <div className="flex flex-wrap gap-2 pt-1">
+            {canManageWorkflow && (
+              <button
+                type="button"
+                onClick={() => bukaWorkflowModal(row)}
+                className="flex-1 min-w-[100px] min-h-11 rounded-[8px] border border-indigo-200 bg-indigo-50 text-indigo-700 font-caption text-caption flex items-center justify-center gap-1.5 hover:bg-indigo-100 transition-colors"
+              >
+                <Icon name="alt_route" className="text-[18px]" />
+                {row.workflowRole === "addon_no_step"
+                  ? "Add-on (No Step)"
+                  : `Step (${row.workflowSteps?.length ?? 0})`}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => bukaSunting(row)}
@@ -639,6 +740,178 @@ export function ServiceManager({
           <Icon name={sibuk ? "hourglass_top" : "task_alt"} className="text-[20px]" />
           {sibuk ? "Menyimpan..." : sunting ? "Simpan Perubahan" : "Simpan Jasa"}
         </button>
+      </Modal>
+
+      {/* Modal pengaturan step-by-step workflow per jasa */}
+      <Modal
+        open={Boolean(wfService)}
+        onClose={() => !wfSaving && setWfService(null)}
+        title={`Atur Step Workflow: ${wfService?.name ?? ""}`}
+      >
+        <div className="flex flex-col gap-3 max-h-[75vh] overflow-y-auto pr-0.5">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setWfRole("main_workflow")}
+              className={`min-h-10 px-3 rounded-[8px] border text-left text-[12px] font-body-bold transition-colors ${
+                wfRole === "main_workflow"
+                  ? "bg-primary text-white border-primary"
+                  : "bg-surface text-text-secondary border-border"
+              }`}
+            >
+              Jasa Utama (Punya Step)
+            </button>
+            <button
+              type="button"
+              onClick={() => setWfRole("addon_no_step")}
+              className={`min-h-10 px-3 rounded-[8px] border text-left text-[12px] font-body-bold transition-colors ${
+                wfRole === "addon_no_step"
+                  ? "bg-amber-600 text-white border-amber-600"
+                  : "bg-surface text-text-secondary border-border"
+              }`}
+            >
+              Add-on Tanpa Step (Fogging/dll)
+            </button>
+          </div>
+
+          {wfRole === "addon_no_step" ? (
+            <div className="p-3 rounded-[8px] bg-amber-50 border border-amber-200 text-amber-900 text-[12px]">
+              Layanan ini ditandai sebagai <strong>Add-on Tanpa Checkpoint</strong>. Tidak akan mengubah atau menambah langkah antrean jasa utama.
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setWfSteps(DEFAULT_WASH_WORKFLOW_STEPS.map((s) => ({ ...s })))}
+                  className="px-2.5 py-1 rounded-[6px] border border-brand-200 bg-brand-50 text-brand-700 text-[11px] font-body-bold"
+                >
+                  Muat Preset Wash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWfSteps(DEFAULT_COATING_WORKFLOW_STEPS.map((s) => ({ ...s })))}
+                  className="px-2.5 py-1 rounded-[6px] border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-body-bold"
+                >
+                  Muat Preset Coating
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                {wfSteps.map((st, idx) => (
+                  <div
+                    key={`${st.id}-${idx}`}
+                    className="p-2 rounded-[8px] border border-border bg-surface-container-low/50 flex items-center gap-2"
+                  >
+                    <span className="w-5 text-center text-[11px] font-body-bold text-text-muted">
+                      {idx + 1}.
+                    </span>
+                    <input
+                      type="text"
+                      value={st.label}
+                      onChange={(e) =>
+                        setWfSteps((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)),
+                        )
+                      }
+                      className="flex-1 h-8 px-2 rounded-[6px] border border-border bg-surface text-[12px] font-body-bold text-text-primary"
+                    />
+                    <select
+                      value={st.phase}
+                      onChange={(e) =>
+                        setWfSteps((prev) =>
+                          prev.map((x, i) =>
+                            i === idx ? { ...x, phase: e.target.value as WorkflowPhase } : x,
+                          ),
+                        )
+                      }
+                      className="h-8 px-1.5 rounded-[6px] border border-border bg-surface text-[11px] text-text-secondary"
+                    >
+                      {WORKFLOW_PHASE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => moveWfStep(idx, -1)}
+                      disabled={idx === 0}
+                      className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center disabled:opacity-40"
+                    >
+                      <Icon name="arrow_upward" className="text-[14px]" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveWfStep(idx, 1)}
+                      disabled={idx === wfSteps.length - 1}
+                      className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center disabled:opacity-40"
+                    >
+                      <Icon name="arrow_downward" className="text-[14px]" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWfSteps((prev) => prev.filter((_, i) => i !== idx))}
+                      className="w-7 h-7 rounded border border-red-200 bg-red-50 text-red-700 flex items-center justify-center"
+                    >
+                      <Icon name="close" className="text-[14px]" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="p-2.5 rounded-[8px] border border-dashed border-border-strong flex flex-col gap-2">
+                <span className="text-[11px] font-body-bold text-text-secondary">
+                  + Tambah Step Manual Baru
+                </span>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={wfNewLabel}
+                    onChange={(e) => setWfNewLabel(e.target.value)}
+                    placeholder="Nama proses (misal: Pengeringan)"
+                    className="flex-1 h-9 px-2.5 rounded-[6px] border border-border bg-surface text-[12px]"
+                  />
+                  <select
+                    value={wfNewPhase}
+                    onChange={(e) => setWfNewPhase(e.target.value as WorkflowPhase)}
+                    className="h-9 px-2 rounded-[6px] border border-border bg-surface text-[11px]"
+                  >
+                    {WORKFLOW_PHASE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={addManualWfStep}
+                    disabled={!wfNewLabel.trim()}
+                    className="h-9 px-3 rounded-[6px] bg-brand-50 border border-brand-200 text-brand-700 font-body-bold text-[12px] disabled:opacity-40"
+                  >
+                    Tambah
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {wfError ? (
+            <div className="p-2.5 rounded-[8px] bg-danger-surface border border-red-200 text-danger-text text-[12px]">
+              {wfError}
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            disabled={wfSaving}
+            onClick={() => void simpanWorkflow()}
+            className="w-full h-11 rounded-[8px] primary-gradient text-white font-body-bold text-body-bold flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            <Icon name={wfSaving ? "hourglass_top" : "save"} className="text-[18px]" />
+            {wfSaving ? "Menyimpan..." : "Simpan Pengaturan Step"}
+          </button>
+        </div>
       </Modal>
     </main>
   );

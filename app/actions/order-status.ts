@@ -423,6 +423,7 @@ export type EditableOrderItemInput = {
   is_custom?: boolean;
   name: string;
   price: number;
+  custom_price?: number;
   qty: number;
   note?: string;
 };
@@ -445,6 +446,69 @@ export async function updateOrderItemsAction(
   revalidatePath("/invoice");
   revalidatePath(`/invoice/${orderId}`);
   revalidatePath("/kas");
+
+  return { ok: true };
+}
+
+export async function advanceOrderWorkflowStepAction(
+  orderId: string,
+  targetIndex?: number,
+): Promise<{ ok: true; status?: string; stepLabel?: string; warrantyCode?: string | null } | { ok: false; message: string }> {
+  const supabase = await createClient();
+  const { data, error: rpcErr } = await (supabase as any).rpc("advance_order_workflow_step", {
+    p_order_id: orderId,
+    p_target_index: typeof targetIndex === "number" ? targetIndex : null,
+  });
+
+  if (rpcErr) return { ok: false, message: rpcErr.message };
+
+  revalidatePath("/pos/orders");
+  revalidatePath(`/pos/orders/${orderId}`);
+  revalidatePath("/garansi");
+  revalidatePath("/dashboard");
+
+  const payload = (data && typeof data === "object" ? data : {}) as {
+    status?: string;
+    step_label?: string;
+    warranty_code?: string | null;
+  };
+  return {
+    ok: true,
+    status: payload.status,
+    stepLabel: payload.step_label,
+    warrantyCode: payload.warranty_code ?? null,
+  };
+}
+
+export async function updateOrderDetailsAction(input: {
+  orderId: string;
+  customerName: string;
+  customerPhone: string;
+  vehicleModel: string;
+  licensePlate: string;
+  vehicleSize: string;
+  orderNotes: string;
+  repriceItems?: boolean;
+}): Promise<ActionResult> {
+  const supabase = await createClient();
+  const { error: rpcErr } = await (supabase as any).rpc("update_order_details", {
+    p_order_id: input.orderId,
+    p_customer_name: input.customerName,
+    p_customer_phone: input.customerPhone,
+    p_vehicle_model: input.vehicleModel,
+    p_license_plate: input.licensePlate,
+    p_vehicle_size: input.vehicleSize,
+    p_order_notes: input.orderNotes,
+    p_reprice_items: Boolean(input.repriceItems),
+  });
+
+  if (rpcErr) return { ok: false, message: rpcErr.message };
+
+  revalidatePath("/pos/orders");
+  revalidatePath(`/pos/orders/${input.orderId}`);
+  revalidatePath(`/invoice/${input.orderId}`);
+  revalidatePath("/garansi");
+  revalidatePath("/laporan");
 
   return { ok: true };
 }

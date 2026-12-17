@@ -201,6 +201,7 @@ export function PosConsole({
   const [vin, setVin] = useState("");
   const [initialOdometerKm, setInitialOdometerKm] = useState("");
   const [applicationAreas, setApplicationAreas] = useState<string[]>(["Exterior Body"]);
+  const [orderNotes, setOrderNotes] = useState("");
 
   // Live clock & inline Buka/Tutup Kasir + Tip Standalone
   const [liveClock, setLiveClock] = useState(() => formatTimeWib(new Date()));
@@ -562,6 +563,7 @@ export function PosConsole({
           ? Number(initialOdometerKm.replace(/\D/g, ""))
           : null,
         p_application_areas: hasCoatingInCart && applicationAreas.length > 0 ? applicationAreas : null,
+        p_order_notes: orderNotes.trim() || null,
       });
       if (!result.ok) throw new Error(result.message);
 
@@ -656,6 +658,7 @@ export function PosConsole({
       // "Lihat Antrean Order" membuka daftar yang belum memuat order yang baru
       // saja dibuat, dan kasir mengira order-nya hilang.
       router.refresh();
+      setOrderNotes("");
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Terjadi kesalahan, coba lagi.",
@@ -1925,6 +1928,22 @@ export function PosConsole({
                 </label>
               </section>
             )}
+
+            <section className="clay-card rounded-[10px] p-4 flex flex-col gap-2">
+              <label className="flex flex-col gap-1.5">
+                <span className="font-body-bold text-body-bold text-text-primary flex items-center gap-1.5">
+                  <Icon name="notes" className="text-[18px] text-primary" />
+                  Keterangan / Catatan Order (Opsional)
+                </span>
+                <textarea
+                  value={orderNotes}
+                  onChange={(e) => setOrderNotes(e.target.value)}
+                  rows={2}
+                  placeholder="cth. Mobil titip sampai sore, fokus bersihkan aspal di bumper kiri, atau permintaan khusus pelanggan"
+                  className="px-3 py-2 rounded-[8px] border border-border-strong bg-surface font-body text-body text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent resize-none"
+                />
+              </label>
+            </section>
 
             {hasCoatingInCart && (
               <section className="clay-card rounded-[10px] p-4 flex flex-col gap-3 border border-indigo-200/80 bg-indigo-50/30">

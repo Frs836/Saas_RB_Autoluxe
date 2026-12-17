@@ -214,25 +214,26 @@ export function generateInvoiceSvg(data: SvgInvoiceData): string {
   </g>`;
   svg = replacePathById(svg, "JL. PALANGKARAYA, TUGU, KEC. CIMANGGIS, DEPOK HOTLINE : 0813N2150N974", footerSvg);
 
-  // 8. QR Code Lacak Antrean & Garansi (jika ada)
+  // 8. QR Code Lacak Antrean & Garansi (ditempatkan rapi di zona kosong kiri bawah di bawah Metode Pembayaran, x=29..85 agar tidak menabrak Total/Balance Due di x=126+)
   const qrBlocks: string[] = [];
   if (data.trackingQrDataUrl && data.trackingToken) {
     qrBlocks.push(`
       <g id="qr-tracking-block">
-        <rect x="96" y="361" width="21" height="21" rx="1.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="0.4"/>
-        <image x="97" y="362" width="19" height="19" href="${data.trackingQrDataUrl}"/>
-        <text x="106.5" y="384.8" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.5" font-weight="700" fill="#0284C7">LACAK ANTREAN</text>
-        <text x="106.5" y="387.8" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.4" font-weight="600" fill="#334155">${escapeXml(data.trackingToken)}</text>
+        <rect x="29" y="361" width="21" height="21" rx="1.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="0.4"/>
+        <image x="30" y="362" width="19" height="19" href="${data.trackingQrDataUrl}"/>
+        <text x="39.5" y="384.6" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.3" font-weight="700" fill="#0284C7">LACAK ANTREAN</text>
+        <text x="39.5" y="387.4" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.2" font-weight="600" fill="#334155">${escapeXml(data.trackingToken)}</text>
       </g>
     `);
   }
   if (data.warrantyQrDataUrl && data.warrantyCode) {
+    const wx = data.trackingQrDataUrl && data.trackingToken ? 56 : 29;
     qrBlocks.push(`
       <g id="qr-warranty-block">
-        <rect x="124" y="361" width="21" height="21" rx="1.5" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="0.5"/>
-        <image x="125" y="362" width="19" height="19" href="${data.warrantyQrDataUrl}"/>
-        <text x="134.5" y="384.8" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.5" font-weight="700" fill="#059669">GARANSI RESMI</text>
-        <text x="134.5" y="387.8" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.4" font-weight="600" fill="#065F46">${escapeXml(data.warrantyCode)}</text>
+        <rect x="${wx}" y="361" width="21" height="21" rx="1.5" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="0.5"/>
+        <image x="${wx + 1}" y="362" width="19" height="19" href="${data.warrantyQrDataUrl}"/>
+        <text x="${wx + 10.5}" y="384.6" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.3" font-weight="700" fill="#059669">GARANSI RESMI</text>
+        <text x="${wx + 10.5}" y="387.4" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.2" font-weight="600" fill="#065F46">${escapeXml(data.warrantyCode)}</text>
       </g>
     `);
   }

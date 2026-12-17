@@ -32,23 +32,46 @@ export function LoginForm() {
     }
 
     setLoading(true);
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    setLoading(false);
-
-    if (signInError) {
-      setError(
-        signInError.message === "Invalid login credentials"
-          ? "Email atau kata sandi salah."
-          : signInError.message,
-      );
-      return;
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setLoading(false);
+        setError(json.error || "Email atau kata sandi salah.");
+        return;
+      }
+      // Hard navigation memastikan Safari iOS / Standalone PWA mengirim Set-Cookie server
+      window.location.assign("/dashboard");
+    } catch {
+      setLoading(false);
+      setError("Koneksi gagal. Pastikan internet aktif lalu coba lagi.");
     }
+  }
 
-    router.replace("/dashboard");
-    router.refresh();
+  async function handleClearDeviceSession() {
+    setError(null);
+    setInfo("Membersihkan cache & sesi lama perangkat...");
+    try {
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    } catch {
+      // Abaikan jika browser membatasi cache API
+    }
+    window.location.replace(`/login?fresh=${Date.now()}`);
   }
 
   async function handleReset() {
@@ -189,6 +212,14 @@ export function LoginForm() {
           diverifikasi oleh Owner / Maintainer.
         </p>
       </div>
+
+      <button
+        type="button"
+        onClick={handleClearDeviceSession}
+        className="text-center font-caption text-[11px] text-text-muted hover:text-primary underline underline-offset-2 pt-1 cursor-pointer"
+      >
+        Susah masuk di iPhone / PWA? Ketuk untuk Reset Cache Sesi
+      </button>
     </form>
   );
 }

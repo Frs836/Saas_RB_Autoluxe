@@ -15,7 +15,7 @@
  * sudah berubah kepada pengguna.
  */
 
-const CACHE_NAME = "rba-shell-v4";  // bump → force SW update di semua device
+const CACHE_NAME = "rba-shell-v5";  // bump → force SW update di semua device (iOS 16 PWA login fix)
 const SHELL_ASSETS = ["/offline", "/manifest.json", "/rb-logo-new.png"];
 
 /*
@@ -149,18 +149,13 @@ self.addEventListener("fetch", (event) => {
 
   if (url.origin !== self.location.origin) return;
   if (isSupabase(url)) return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return;
 
+  // Jangan pernah men-cache halaman navigasi atau mencegat /login agar cookie Safari/iOS PWA tidak terganggu
   if (request.mode === "navigate") {
+    if (url.pathname === "/login" || url.pathname === "/register") return;
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          return response;
-        })
-        .catch(() =>
-          caches.match(request).then((cached) => cached ?? caches.match("/offline")),
-        ),
+      fetch(request).catch(() => caches.match("/offline")),
     );
     return;
   }

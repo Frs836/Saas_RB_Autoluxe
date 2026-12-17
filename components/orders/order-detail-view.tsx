@@ -24,11 +24,16 @@ import { WarrantyQrCard } from "@/components/garansi/warranty-qr-card";
 import { TrackingQrBadge } from "@/components/garansi/tracking-qr-badge";
 import {
   COATING_APPLICATION_AREAS,
+  categoryNeedsQc,
+  detectOrderServiceCategory,
   isCoatingServiceName,
+  type WorkflowStep,
 } from "@/lib/coating-passport";
 import {
   applyOrderStatusAction,
   advanceHandoverAction,
+  advanceOrderWorkflowStepAction,
+  updateOrderDetailsAction,
   updateOrderItemsAction,
   type EditableOrderItemInput,
 } from "@/app/actions/order-status";
@@ -65,6 +70,17 @@ export type OrderDetailOrder = {
   vin?: string | null;
   initialOdometerKm?: number | null;
   applicationAreas?: string[] | null;
+  orderNotes?: string | null;
+  workflowSteps?: WorkflowStep[] | null;
+  currentStepIndex?: number | null;
+  payments?: Array<{
+    id: string;
+    amount: number;
+    paymentMethod: string;
+    paymentType: string;
+    note: string | null;
+    createdAt: string;
+  }>;
   createdByName: string;
   items: {
     id?: string;
@@ -113,7 +129,9 @@ type Props = {
   viewerId: string;
   branchName: string;
   productionCosts?: ProductionCostItem[];
+  canEditDetails?: boolean;
   canEditItems?: boolean;
+  canFixPaymentMethod?: boolean;
   catalogServices?: PosService[];
 };
 
@@ -183,7 +201,9 @@ export function OrderDetailView({
   viewerId,
   branchName,
   productionCosts = [],
+  canEditDetails = false,
   canEditItems = false,
+  canFixPaymentMethod = false,
   catalogServices = [],
 }: Props) {
   const router = useRouter();
@@ -203,6 +223,74 @@ export function OrderDetailView({
   const [busy, setBusy] = useState(false);
   const [showPayModal, setShowPayModal] = useState(false);
   const [showFixMethodModal, setShowFixMethodModal] = useState(false);
+  const [fixPaymentTarget, setFixPaymentTarget] = useState<{
+    id: string;
+    method: string;
+    label: string;
+  } | null>(null);
+  const [editDetailsOpen, setEditDetailsOpen] = useState(false);
+  const [editCustName, setEditCustName] = useState(order.customerName ?? "");
+  const [editCustPhone, setEditCustPhone] = useState(order.customerPhone ?? "");
+  const [editVehModel, setEditVehModel] = useState(order.vehicleModel ?? "");
+  const [editPlate, setEditPlate] = useState(order.licensePlate ?? "");
+  const [editVehSize, setEditVehSize] = useState(order.vehicleSize ?? "M");
+  const [editOrderNotes, setEditOrderNotes] = useState(order.orderNotes ?? "");
+  const [editRepriceItems, setEditRepriceItems] = useState(false);
+  const [editDetailsBusy, setEditDetailsBusy] = useState(false);
+  const [editDetailsError, setEditDetailsError] = useState<string | null>(null);
+
+  function openEditDetailsModal() {
+    setEditCustName(order.customerName ?? "");
+    setEditCustPhone(order.customerPhone ?? "");
+    setEditVehModel(order.vehicleModel ?? "");
+    setEditPlate(order.licensePlate ?? "");
+    setEditVehSize(order.vehicleSize ?? "M");
+    setEditOrderNotes(order.orderNotes ?? "");
+    setEditRepriceItems(false);
+    setEditDetailsError(null);
+    setEditDetailsOpen(true);
+  }
+
+  async function saveOrderDetails() {
+    setEditDetailsBusy(true);
+    setEditDetailsError(null);
+    const res = await updateOrderDetailsAction({
+      orderId: order.id,
+      customerName: editCustName.trim(),
+      customerPhone: editCustPhone.trim(),
+      vehicleModel: editVehModel.trim(),
+      licensePlate: editPlate.trim().toUpperCase(),
+      vehicleSize: editVehSize,
+      orderNotes: editOrderNotes.trim(),
+      repriceItems: editRepriceItems,
+    });
+    setEditDetailsBusy(false);
+    if (!res.ok) {
+      setEditDetailsError(res.message);
+      return;
+    }
+    setEditDetailsOpen(false);
+    setSuccess("Data identitas & keterangan order diperbarui.");
+    router.refresh();
+  }
+
+  async function advanceCustomStep(targetIdx: number) {
+    setBusy(true);
+    setError(null);
+    setSuccess(null);
+    const res = await advanceOrderWorkflowStepAction(order.id, targetIdx);
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.message);
+      return;
+    }
+    setSuccess(
+      res.warrantyCode
+        ? `Tahap selesai & Garansi ${res.warrantyCode} terbit.`
+        : `Tahap diperbarui ke: ${res.stepLabel ?? "-"}`,
+    );
+    router.refresh();
+  }
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
@@ -626,32 +714,29 @@ export function OrderDetailView({
   // alasannya ditulis, karena server juga akan menolak permintaannya.
   const butuhTeknisi = order.status === "queued" && order.team.length === 0;
 
-  // Deteksi kategori layanan - mirror dari logic di tracking page dan database
-  const pkg = (order.servicePackage ?? "").toLowerCase().trim();
+  // Deteksi kategori layanan - selaras 100% dengan SQL (membaca service_package & semua item)
+  const detectedCat = detectOrderServiceCategory(
+    order.servicePackage,
+    order.items.map((it) => it.name),
+  );
   type ServiceCat = "coating_graphene"|"coating_premium"|"coating_light"|"detailing_full"|"detailing_polish"|"detailing_interior"|"wash_premium"|"wash_super"|"wash_jamur"|"wash_basic";
-  const serviceCategory: ServiceCat =
-    // Coating first
-    pkg === "graphene package" || pkg.includes("graphene") ? "coating_graphene"
-    : pkg === "premium package" || pkg.includes("5 layer") ? "coating_graphene"
-    : pkg === "light package" || pkg.includes("2 layer") ? "coating_light"
-    : pkg.includes("3 layer") || pkg.includes("nano ceramic") ? "coating_premium"
-    : pkg.includes("coating") || pkg.includes("ceramic") || pkg.includes("nano") ? "coating_light"
-    // Wash dicek sebelum detailing agar "Wash Poles" atau "Cuci & Interior" tetap WASH!
-    : pkg.includes("premium wash") ? "wash_premium"
-    : pkg.includes("super wash") ? "wash_super"
-    : pkg.includes("jamur") ? "wash_jamur"
-    : pkg.includes("wash") || pkg.includes("cuci") ? "wash_basic"
-    // Detailing
-    : pkg === "full package" || pkg.includes("full package") ? "detailing_full"
-    : pkg === "interior" || pkg.includes("interior detailing") ? "detailing_interior"
-    : pkg === "polish" || pkg.includes("polish detailing") ? "detailing_polish"
-    : pkg.includes("detailing") || pkg.includes("interior") ? "detailing_full"
-    : pkg.includes("polish") || pkg.includes("poles") || pkg.includes("compound") ? "detailing_polish"
-    : "wash_basic";
+  const serviceCategory = (
+    detectedCat === "coating_graphene"
+      ? "coating_graphene"
+      : detectedCat === "coating_premium"
+        ? "coating_premium"
+        : detectedCat === "coating_light"
+          ? "coating_light"
+          : detectedCat === "detailing" || detectedCat === "maintenance_coating"
+            ? "detailing_full"
+            : detectedCat === "wash_premium"
+              ? "wash_premium"
+              : "wash_basic"
+  ) as ServiceCat;
 
   // ATURAN RESMI: Hanya COATING yang wajib QC & Garansi!
-  const needsQc = serviceCategory.startsWith("coating");
-  const hasWarranty = serviceCategory.startsWith("coating");
+  const needsQc = categoryNeedsQc(detectedCat);
+  const hasWarranty = categoryNeedsQc(detectedCat);
 
   const catLabel =
     serviceCategory.startsWith("coating") ? "Coating" :
@@ -822,23 +907,41 @@ export function OrderDetailView({
 
       {primaryActions.length > 0 ? (
         <div className="flex flex-wrap gap-2">
-          {primaryActions.map((action) => (
-            <button
-              key={action.status}
-              type="button"
-              disabled={busy || (butuhTeknisi && action.status === "in_progress")}
-              title={
-                butuhTeknisi && action.status === "in_progress"
-                  ? "Pilih teknisi dulu lewat tombol Atur Tim."
-                  : undefined
-              }
-              onClick={() => changeStatus(action.status)}
-              className={`flex-1 min-w-[140px] min-h-[44px] py-2.5 px-3 rounded-[8px] font-body-bold text-body-bold flex items-center justify-center gap-1.5 transition-colors duration-150 disabled:opacity-50 ${action.cls}`}
-            >
-              <Icon name={action.icon} className="text-[18px]" />
-              {action.label}
-            </button>
-          ))}
+          {(() => {
+            const steps = Array.isArray(order.workflowSteps) ? order.workflowSteps : [];
+            const curIdx = Math.min(Math.max(0, order.currentStepIndex ?? 0), Math.max(0, steps.length - 1));
+            const nextStep = steps.length > 0 && curIdx + 1 < steps.length ? steps[curIdx + 1] : null;
+            if (order.status === "in_progress" && nextStep && (nextStep.phase === "in_progress" || nextStep.phase === "qc_review" || nextStep.phase === "completed")) {
+              return (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void advanceCustomStep(curIdx + 1)}
+                  className="flex-1 min-w-[140px] min-h-[44px] py-2.5 px-3 rounded-[8px] font-body-bold text-body-bold flex items-center justify-center gap-1.5 transition-colors duration-150 disabled:opacity-50 bg-primary text-white"
+                >
+                  <Icon name={nextStep.phase === "qc_review" ? "fact_check" : "arrow_forward"} className="text-[18px]" />
+                  Lanjut: {nextStep.label}
+                </button>
+              );
+            }
+            return primaryActions.map((action) => (
+              <button
+                key={action.status}
+                type="button"
+                disabled={busy || (butuhTeknisi && action.status === "in_progress")}
+                title={
+                  butuhTeknisi && action.status === "in_progress"
+                    ? "Pilih teknisi dulu lewat tombol Atur Tim."
+                    : undefined
+                }
+                onClick={() => changeStatus(action.status)}
+                className={`flex-1 min-w-[140px] min-h-[44px] py-2.5 px-3 rounded-[8px] font-body-bold text-body-bold flex items-center justify-center gap-1.5 transition-colors duration-150 disabled:opacity-50 ${action.cls}`}
+              >
+                <Icon name={action.icon} className="text-[18px]" />
+                {action.label}
+              </button>
+            ));
+          })()}
         </div>
       ) : null}
 
@@ -972,7 +1075,7 @@ export function OrderDetailView({
             <div className="rounded-[8px] bg-surface-variant border border-border-subtle px-3 py-2.5">
               <div className="flex items-center justify-between gap-2">
                 <p className="font-caption text-caption text-text-muted">Pembayaran</p>
-                {canEditItems && order.paymentState !== "unpaid" && order.status !== "cancelled" ? (
+                {canFixPaymentMethod && order.paymentState !== "unpaid" && order.status !== "cancelled" ? (
                   <button
                     type="button"
                     onClick={() => setShowFixMethodModal(true)}
@@ -993,15 +1096,96 @@ export function OrderDetailView({
                     ? {
                         id: order.id,
                         order_number: order.orderNumber,
-                        payment_method: order.paymentMethod,
+                        payment_method: fixPaymentTarget?.method ?? order.paymentMethod,
+                        paymentId: fixPaymentTarget?.id ?? null,
+                        paymentLabel: fixPaymentTarget?.label ?? null,
                       }
                     : null
                 }
-                onClose={() => setShowFixMethodModal(false)}
+                onClose={() => {
+                  setShowFixMethodModal(false);
+                  setFixPaymentTarget(null);
+                }}
                 onSuccess={() => router.refresh()}
               />
             </div>
           </div>
+
+          {order.orderNotes ? (
+            <div className="p-3 rounded-[8px] bg-amber-50/90 border border-amber-200 flex items-start gap-2">
+              <Icon name="notes" className="text-[18px] text-amber-700 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-caption text-[11px] font-body-bold uppercase tracking-wider text-amber-800">
+                  Keterangan Order
+                </p>
+                <p className="font-body text-[13px] text-amber-950 whitespace-pre-wrap">
+                  {order.orderNotes}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          {Array.isArray(order.payments) && order.payments.length > 0 ? (
+            <div className="p-3 rounded-[8px] bg-surface-container-low border border-border flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="font-caption text-[11px] font-body-bold uppercase tracking-wider text-text-secondary flex items-center gap-1">
+                  <Icon name="receipt_long" className="text-[15px] text-primary" />
+                  Riwayat Pembayaran Bertahap ({order.payments.length}x)
+                </span>
+                <span className="font-caption text-[11px] text-text-muted tabular-nums">
+                  Masuk: {formatRupiah(order.paidAmount ?? 0)}
+                </span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {order.payments.map((pay, idx) => {
+                  const typeLabel =
+                    pay.paymentType === "dp"
+                      ? "DP"
+                      : pay.paymentType === "pelunasan"
+                        ? "Pelunasan"
+                        : `Termin #${idx + 1}`;
+                  const methodLabel = PAYMENT_LABELS[pay.paymentMethod] ?? pay.paymentMethod;
+                  return (
+                    <div
+                      key={pay.id}
+                      className="flex items-center justify-between gap-2 text-[12px] py-1.5 px-2.5 rounded-[6px] bg-surface border border-border-subtle"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-body-bold text-text-primary truncate">
+                          {typeLabel} • {methodLabel}
+                        </p>
+                        <p className="font-caption text-[11px] text-text-muted">
+                          {formatDateWib(pay.createdAt)} {formatTimeWib(pay.createdAt)} WIB
+                          {pay.note ? ` • ${pay.note}` : ""}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-body-bold text-success-text tabular-nums">
+                          {formatRupiah(pay.amount)}
+                        </span>
+                        {canFixPaymentMethod && order.status !== "cancelled" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFixPaymentTarget({
+                                id: pay.id,
+                                method: pay.paymentMethod,
+                                label: `${typeLabel} (${formatRupiah(pay.amount)})`,
+                              });
+                              setShowFixMethodModal(true);
+                            }}
+                            className="px-2 py-1 rounded bg-brand-50 border border-brand-200 text-primary text-[11px] font-body-bold hover:bg-brand-100"
+                          >
+                            Ubah
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
           {order.items.length > 0 ? (
             <div className="flex flex-col gap-1.5 pt-1">
@@ -1028,16 +1212,28 @@ export function OrderDetailView({
             </div>
           ) : null}
 
-          {canEditItems && order.status !== "cancelled" && order.status !== "diserahkan" && (
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={openEditItemsModal}
-                className="min-h-[38px] px-3 rounded-[8px] bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 font-caption text-caption font-body-bold flex items-center gap-1.5 transition-colors"
-              >
-                <Icon name="edit_note" className="text-[17px]" />
-                Edit / Tambah Item &amp; Add-on Invoice
-              </button>
+          {(canEditDetails || canEditItems) && order.status !== "cancelled" && (
+            <div className="pt-1 flex flex-wrap gap-2">
+              {canEditDetails && (
+                <button
+                  type="button"
+                  onClick={openEditDetailsModal}
+                  className="min-h-[38px] px-3 rounded-[8px] bg-brand-50 border border-brand-200 hover:bg-brand-100 text-primary font-caption text-caption font-body-bold flex items-center gap-1.5 transition-colors"
+                >
+                  <Icon name="edit" className="text-[17px]" />
+                  Edit Data Order
+                </button>
+              )}
+              {canEditItems && order.status !== "diserahkan" && (
+                <button
+                  type="button"
+                  onClick={openEditItemsModal}
+                  className="min-h-[38px] px-3 rounded-[8px] bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 font-caption text-caption font-body-bold flex items-center gap-1.5 transition-colors"
+                >
+                  <Icon name="edit_note" className="text-[17px]" />
+                  Edit / Tambah Item &amp; Add-on Invoice
+                </button>
+              )}
             </div>
           )}
 
@@ -1676,51 +1872,81 @@ export function OrderDetailView({
               {draftItems.map((it, idx) => (
                 <div
                   key={`${it.name}-${idx}`}
-                  className="p-2.5 rounded-[8px] border border-border bg-surface-container-low/50 flex items-center justify-between gap-2"
+                  className="p-2.5 rounded-[8px] border border-border bg-surface-container-low/50 flex flex-col gap-2"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      {it.is_custom && (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-body-bold">
-                          Produk
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        {it.is_custom && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-body-bold">
+                            Produk
+                          </span>
+                        )}
+                        <span className="font-body-bold text-[13px] text-text-primary truncate">
+                          {it.name}
                         </span>
-                      )}
-                      <span className="font-body-bold text-[13px] text-text-primary truncate">
-                        {it.name}
+                      </div>
+                      <span className="font-caption text-[11px] text-text-muted">
+                        Subtotal: {formatRupiah(it.price * it.qty)}
                       </span>
                     </div>
-                    <span className="font-caption text-[11px] text-text-muted">
-                      {formatRupiah(it.price)} × {it.qty} = {formatRupiah(it.price * it.qty)}
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftItems((prev) =>
+                            prev
+                              .map((x, i) => (i === idx ? { ...x, qty: x.qty - 1 } : x))
+                              .filter((x) => x.qty > 0),
+                          )
+                        }
+                        className="w-8 h-8 rounded-[6px] border border-border bg-surface flex items-center justify-center"
+                      >
+                        <Icon name="remove" className="text-[16px]" />
+                      </button>
+                      <span className="w-6 text-center font-body-bold text-[13px] tabular-nums">
+                        {it.qty}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftItems((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, qty: x.qty + 1 } : x)),
+                          )
+                        }
+                        className="w-8 h-8 rounded-[6px] bg-primary text-white flex items-center justify-center"
+                      >
+                        <Icon name="add" className="text-[16px]" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() =>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={String(it.price)}
+                      onChange={(e) => {
+                        const val = Number(e.target.value.replace(/\D/g, "")) || 0;
                         setDraftItems((prev) =>
-                          prev
-                            .map((x, i) => (i === idx ? { ...x, qty: x.qty - 1 } : x))
-                            .filter((x) => x.qty > 0),
+                          prev.map((x, i) =>
+                            i === idx ? { ...x, price: val, custom_price: val } : x,
+                          ),
+                        );
+                      }}
+                      placeholder="Harga (Rp)"
+                      className="h-8 px-2 rounded-[6px] border border-border bg-surface text-[12px] tabular-nums"
+                    />
+                    <input
+                      type="text"
+                      value={it.note ?? ""}
+                      onChange={(e) =>
+                        setDraftItems((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, note: e.target.value } : x)),
                         )
                       }
-                      className="w-8 h-8 rounded-[6px] border border-border bg-surface flex items-center justify-center"
-                    >
-                      <Icon name="remove" className="text-[16px]" />
-                    </button>
-                    <span className="w-6 text-center font-body-bold text-[13px] tabular-nums">
-                      {it.qty}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraftItems((prev) =>
-                          prev.map((x, i) => (i === idx ? { ...x, qty: x.qty + 1 } : x)),
-                        )
-                      }
-                      className="w-8 h-8 rounded-[6px] bg-primary text-white flex items-center justify-center"
-                    >
-                      <Icon name="add" className="text-[16px]" />
-                    </button>
+                      placeholder="Catatan item"
+                      className="h-8 px-2 rounded-[6px] border border-border bg-surface text-[12px]"
+                    />
                   </div>
                 </div>
               ))}
@@ -1844,6 +2070,109 @@ export function OrderDetailView({
                 className="h-10 px-4 rounded-[8px] primary-gradient text-white font-body-bold text-[13px] disabled:opacity-50"
               >
                 {editBusy ? "Menyimpan..." : "Simpan & Update Invoice"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {editDetailsOpen && (
+        <Modal
+          open={editDetailsOpen}
+          onClose={() => !editDetailsBusy && setEditDetailsOpen(false)}
+          title={`Edit Data Order ${order.orderNumber}`}
+        >
+          <div className="flex flex-col gap-3 max-h-[75vh] overflow-y-auto pr-0.5">
+            {editDetailsError && (
+              <div className="p-2.5 rounded-[8px] bg-danger-surface border border-red-200 text-danger-text text-[12px]">
+                {editDetailsError}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="flex flex-col gap-1">
+                <span className="font-caption text-caption text-text-secondary">Nama Pelanggan</span>
+                <input
+                  value={editCustName}
+                  onChange={(e) => setEditCustName(e.target.value)}
+                  className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface text-[13px]"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-caption text-caption text-text-secondary">No. WhatsApp</span>
+                <input
+                  value={editCustPhone}
+                  onChange={(e) => setEditCustPhone(e.target.value)}
+                  className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface text-[13px]"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-caption text-caption text-text-secondary">Model Kendaraan</span>
+                <input
+                  value={editVehModel}
+                  onChange={(e) => setEditVehModel(e.target.value)}
+                  className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface text-[13px]"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-caption text-caption text-text-secondary">Plat Nomor</span>
+                <input
+                  value={editPlate}
+                  onChange={(e) => setEditPlate(e.target.value.toUpperCase())}
+                  className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface font-mono text-[13px] uppercase"
+                />
+              </label>
+            </div>
+            <label className="flex flex-col gap-1">
+              <span className="font-caption text-caption text-text-secondary">Ukuran Kendaraan</span>
+              <select
+                value={editVehSize}
+                onChange={(e) => setEditVehSize(e.target.value)}
+                className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface text-[13px]"
+              >
+                {["S", "M", "L", "XL", "Motor S", "Motor M", "Motor L", "Motor XL"].map((sz) => (
+                  <option key={sz} value={sz}>
+                    {sz}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {order.status !== "diserahkan" && (
+              <label className="flex items-center gap-2 text-[12px] text-text-secondary">
+                <input
+                  type="checkbox"
+                  checked={editRepriceItems}
+                  onChange={(e) => setEditRepriceItems(e.target.checked)}
+                  className="w-4 h-4 rounded text-primary"
+                />
+                Hitung ulang harga layanan katalog sesuai ukuran kendaraan baru
+              </label>
+            )}
+            <label className="flex flex-col gap-1">
+              <span className="font-caption text-caption text-text-secondary">Keterangan / Catatan Order</span>
+              <textarea
+                rows={2}
+                value={editOrderNotes}
+                onChange={(e) => setEditOrderNotes(e.target.value)}
+                placeholder="Catatan khusus order..."
+                className="px-3 py-2 rounded-[8px] border border-border-strong bg-surface text-[13px] resize-none"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={editDetailsBusy}
+                onClick={() => setEditDetailsOpen(false)}
+                className="px-4 py-2 rounded-[8px] border border-border-strong text-text-secondary text-[13px] font-medium"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={editDetailsBusy}
+                onClick={() => void saveOrderDetails()}
+                className="px-4 py-2 rounded-[8px] primary-gradient text-white text-[13px] font-semibold disabled:opacity-50"
+              >
+                {editDetailsBusy ? "Menyimpan..." : "Simpan Data Order"}
               </button>
             </div>
           </div>

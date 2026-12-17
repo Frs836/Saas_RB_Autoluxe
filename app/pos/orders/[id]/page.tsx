@@ -24,10 +24,10 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
 
   // RLS sudah membatasi karyawan pada order miliknya, jadi kueri di bawah
   // otomatis mengembalikan nol baris untuk order di luar wewenang.
-  const { data: order, error } = await supabase
+  const { data: order, error } = await (supabase as any)
     .from("orders")
     .select(
-      "id, order_number, license_plate, vehicle_model, vehicle_size, customer_name, customer_phone, service_package, status, total_price, paid_amount, payment_method, payment_state, tracking_token, created_at, completed_at, cancellation_reason, created_by, branch_id",
+      "id, order_number, license_plate, vehicle_model, vehicle_size, customer_name, customer_phone, service_package, status, total_price, paid_amount, payment_method, payment_state, tracking_token, created_at, completed_at, cancellation_reason, created_by, branch_id, order_notes, workflow_steps, current_step_index, vehicle_year_color, vin, initial_odometer_km, application_areas",
     )
     .eq("id", id)
     .maybeSingle();
@@ -49,10 +49,9 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
     redirect("/pos/orders");
   }
 
-  const canEditItems =
-    can(session.role, "pos.create", session.permissions) ||
-    can(session.role, "order.manage_status", session.permissions) ||
-    can(session.role, "cash.record_payment", session.permissions);
+  const canEditDetails = can(session.role, "order.edit_details", session.permissions);
+  const canEditItems = can(session.role, "order.edit_items", session.permissions);
+  const canFixPaymentMethod = can(session.role, "cash.fix_payment_method", session.permissions);
 
   const [
     itemsRes,
@@ -65,6 +64,7 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
     busyRes,
     costRes,
     servicesRes,
+    paymentsRes,
   ] = await Promise.all([
       supabase
         .from("order_items")
@@ -130,6 +130,11 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
             .eq("is_active", true)
             .order("name", { ascending: true })
         : Promise.resolve({ data: [] }),
+      (supabase as any)
+        .from("order_payments")
+        .select("id, amount, payment_method, payment_type, note, created_at")
+        .eq("order_id", id)
+        .order("created_at", { ascending: true }),
     ]);
 
   const teamRows = teamRes.data ?? [];
@@ -212,6 +217,17 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
           vin: ((order as any).vin as string | null) ?? null,
           initialOdometerKm: ((order as any).initial_odometer_km as number | null) ?? null,
           applicationAreas: ((order as any).application_areas as string[] | null) ?? null,
+          orderNotes: ((order as any).order_notes as string | null) ?? null,
+          workflowSteps: Array.isArray((order as any).workflow_steps) ? ((order as any).workflow_steps as any[]) : null,
+          currentStepIndex: typeof (order as any).current_step_index === "number" ? ((order as any).current_step_index as number) : 0,
+          payments: ((paymentsRes.data as Array<Record<string, unknown>>) ?? []).map((p) => ({
+            id: p.id as string,
+            amount: Number(p.amount ?? 0),
+            paymentMethod: (p.payment_method as string) ?? "cash",
+            paymentType: (p.payment_type as string) ?? "dp",
+            note: (p.note as string | null) ?? null,
+            createdAt: p.created_at as string,
+          })),
           createdByName: (creatorRes.data?.full_name as string) ?? "-",
           items: (itemsRes.data ?? []).map((item: any) => ({
             id: item.id as string,
@@ -249,7 +265,9 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
         canDeleteAny={can(session.role, "inspection.delete_any", session.permissions)}
         canManageTeam={can(session.role, "order.manage_status", session.permissions)}
         canAddToActiveTeam={can(session.role, "order.manage_status", session.permissions)}
+        canEditDetails={canEditDetails}
         canEditItems={canEditItems}
+        canFixPaymentMethod={canFixPaymentMethod}
         catalogServices={(servicesRes.data ?? []) as PosService[]}
         teamCandidates={(candidateRes.data ?? []).map((row) => ({
           id: row.id as string,

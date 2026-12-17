@@ -10,6 +10,7 @@ import { BottomNav } from "@/components/dashboard/bottom-nav";
 import { Icon } from "@/components/ui/icon";
 import { can } from "@/lib/rbac";
 import { getSessionProfile } from "@/lib/rbac-guard";
+import { listStaffCredentialsAction } from "@/app/actions/staff";
 
 export type ManagedStaff = {
   id: string;
@@ -24,6 +25,11 @@ export type ManagedStaff = {
   offInLieuBalance: number;
   facePhotoUrl: string | null;
   faceStatus: string;
+  email?: string;
+  phoneNumber?: string | null;
+  dateOfBirth?: string | null;
+  customOpenTime?: string | null;
+  customCloseTime?: string | null;
 };
 
 interface Props {
@@ -49,6 +55,8 @@ export function StaffManagementPage({ session, branches, branchId }: Props) {
   const [showInactive, setShowInactive]     = useState(false);
 
   const bisaKelolaStaf = session ? can(session.role, "staff.manage", session.permissions) : false;
+  const bisaLihatKredensial = session ? can(session.role, "staff.view_credentials", session.permissions) : false;
+  const bisaAturJamKerja = session ? (can(session.role, "attendance.manage_schedule", session.permissions) || bisaKelolaStaf) : false;
   // Lintas cabang hanya untuk owner/maintainer tanpa branchId terpilih
   const isAllBranches = !branchId;
 
@@ -67,9 +75,9 @@ export function StaffManagementPage({ session, branches, branchId }: Props) {
       setLoading(true);
       const supabase = createClient();
 
-      let query = supabase
+      let query = (supabase as any)
         .from("profiles")
-        .select("id, full_name, role, branch_id, work_schedule, is_active, default_off_day, off_in_lieu_balance, avatar_path, face_verification")
+        .select("id, full_name, role, branch_id, work_schedule, is_active, default_off_day, off_in_lieu_balance, avatar_path, face_verification, phone_number, date_of_birth, custom_open_time, custom_close_time")
         .order("full_name");
 
       // Kalau ada branchId terpilih, filter per cabang; kalau "Seluruh Cabang" ambil semua
@@ -77,7 +85,13 @@ export function StaffManagementPage({ session, branches, branchId }: Props) {
         query = query.eq("branch_id", branchId);
       }
 
-      const { data, error } = await query;
+      const [profilesRes, credRes] = await Promise.all([
+        query,
+        bisaLihatKredensial ? listStaffCredentialsAction() : Promise.resolve(null),
+      ]);
+
+      const { data, error } = profilesRes;
+      const credMap = credRes && credRes.ok ? credRes.data : {};
 
       if (error) {
         setStaff([]);
@@ -99,12 +113,17 @@ export function StaffManagementPage({ session, branches, branchId }: Props) {
           faceStatus: p.face_verification === "approved" ? "Terverifikasi"
                     : p.face_verification === "pending"  ? "Menunggu"
                     : "Belum Daftar",
+          email: credMap[p.id]?.email,
+          phoneNumber: credMap[p.id]?.phoneNumber ?? p.phone_number ?? null,
+          dateOfBirth: credMap[p.id]?.dateOfBirth ?? p.date_of_birth ?? null,
+          customOpenTime: p.custom_open_time ? String(p.custom_open_time).slice(0, 5) : null,
+          customCloseTime: p.custom_close_time ? String(p.custom_close_time).slice(0, 5) : null,
         })));
       }
       setLoading(false);
     }
     fetchStaff();
-  }, [session, branchId, branches]);
+  }, [session, branchId, branches, bisaLihatKredensial]);
 
   const filtered = useMemo(() => {
     return staff.filter((s) => {
@@ -202,6 +221,8 @@ export function StaffManagementPage({ session, branches, branchId }: Props) {
                   branches={branches}
                   bisaUbahJabatan={bisaKelolaStaf}
                   bisaHapus={bisaKelolaStaf}
+                  bisaLihatKredensial={bisaLihatKredensial}
+                  bisaAturJamKerja={bisaAturJamKerja}
                 />
               )}
             </TabsContent>
@@ -301,6 +322,8 @@ export function StaffManagementPage({ session, branches, branchId }: Props) {
                 branches={branches}
                 bisaUbahJabatan={bisaKelolaStaf}
                 bisaHapus={bisaKelolaStaf}
+                bisaLihatKredensial={bisaLihatKredensial}
+                bisaAturJamKerja={bisaAturJamKerja}
               />
             )}
           </div>

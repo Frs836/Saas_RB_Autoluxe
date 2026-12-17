@@ -17,26 +17,46 @@ export function MaintenanceReminderPanel({
 }) {
   const [schedules, setSchedules] = useState(initialSchedules);
   const [filter, setFilter] = useState<"all" | "due_soon" | "reminded" | "completed">("due_soon");
+  const [searchQuery, setSearchQuery] = useState("");
   const [isPending, startTransition] = useTransition();
-  const [activeMsg, setActiveMsg] = useState<{ id: string; text: string } | null>(null);
 
   const today = useMemo(() => new Date().toISOString().split("T")[0], []);
 
-  // Filter schedules
+  // Kelompokkan berdasarkan unit kendaraan / order agar 8-10 siklus per mobil tidak menumpuk berantakan
   const filtered = useMemo(() => {
-    return schedules.filter((s) => {
+    const q = searchQuery.trim().toLowerCase();
+    const limit = new Date().getTime() + 14 * 24 * 60 * 60 * 1000;
+
+    const matching = schedules.filter((s) => {
+      if (q) {
+        const hay = `${s.licensePlate} ${s.customerName} ${s.vehicleModel} ${s.servicePackage}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       if (filter === "completed") return s.status === "completed";
       if (filter === "reminded") return s.status === "reminded";
       if (filter === "due_soon") {
         if (s.status === "completed" || s.status === "cancelled") return false;
-        // Due soon jika tanggalnya <= 14 hari ke depan dari hari ini atau sudah lewat
-        const d = new Date(s.dueDate).getTime();
-        const limit = new Date().getTime() + 14 * 24 * 60 * 60 * 1000;
-        return d <= limit;
+        return new Date(s.dueDate).getTime() <= limit;
       }
       return true;
     });
-  }, [schedules, filter]);
+
+    // Untuk filter "all" atau "due_soon", tampilkan 1 siklus terdekat yang aktif per unit kendaraan
+    if (filter === "all" || filter === "due_soon") {
+      const byUnit = new Map<string, MaintenanceScheduleItem>();
+      for (const s of matching) {
+        const unitKey = s.warrantyId || s.orderId || `${s.licensePlate}_${s.customerName}`;
+        const existing = byUnit.get(unitKey);
+        if (!existing) {
+          byUnit.set(unitKey, s);
+        } else if (existing.status === "completed" && s.status !== "completed") {
+          byUnit.set(unitKey, s);
+        }
+      }
+      return Array.from(byUnit.values());
+    }
+    return matching;
+  }, [schedules, filter, searchQuery]);
 
   const dueSoonCount = useMemo(() => {
     const limit = new Date().getTime() + 14 * 24 * 60 * 60 * 1000;
@@ -141,6 +161,18 @@ export function MaintenanceReminderPanel({
         </div>
       </div>
 
+      {/* Search bar per plat / pelanggan / model */}
+      <div className="relative">
+        <Icon name="search" className="text-[18px] text-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Cari plat nomor, nama pelanggan, atau model mobil..."
+          className="w-full h-10 pl-9 pr-3 rounded-[8px] border border-border bg-surface text-body text-text-primary outline-none focus:border-brand-500"
+        />
+      </div>
+
       {/* Schedules List */}
       {filtered.length === 0 ? (
         <div className="clay-card rounded-[10px] p-8 flex flex-col items-center justify-center text-center gap-2 text-text-secondary">
@@ -239,8 +271,17 @@ export function MaintenanceReminderPanel({
                   ) : null}
 
                   <Link
+                    href={`/garansi?q=${encodeURIComponent(item.licensePlate || item.customerName)}`}
+                    className="h-10 px-3 rounded-[8px] border border-indigo-200 bg-indigo-50 text-indigo-700 font-body-bold text-caption flex items-center gap-1 hover:bg-indigo-100 transition-colors"
+                    title="Buka Logbook Garansi & Catat Maintenance"
+                  >
+                    <Icon name="verified_user" className="text-[16px]" />
+                    <span>Logbook</span>
+                  </Link>
+
+                  <Link
                     href={`/invoice/${item.orderId}`}
-                    className="h-10 px-3.5 rounded-[8px] border border-border bg-surface text-text-secondary font-body-bold text-caption flex items-center gap-1 hover:bg-surface-container transition-colors"
+                    className="h-10 px-3 rounded-[8px] border border-border bg-surface text-text-secondary font-body-bold text-caption flex items-center gap-1 hover:bg-surface-container transition-colors"
                     title="Buka Invoice & Garansi A4"
                   >
                     <Icon name="receipt" className="text-[16px]" />

@@ -337,3 +337,91 @@ export async function bulkCreateStaffProfiles(
 
   return { imported, skipped, errors };
 }
+
+export async function listStaffCredentialsAction(): Promise<
+  | {
+      ok: true;
+      data: Record<
+        string,
+        { email: string; phoneNumber: string | null; dateOfBirth: string | null }
+      >;
+    }
+  | { ok: false; message: string }
+> {
+  const session = await getSessionProfile();
+  if (!session) return { ok: false, message: "Sesi tidak valid." };
+  if (!canSession(session, "staff.view_credentials")) {
+    return { ok: false, message: "Anda tidak memiliki izin melihat kredensial staf." };
+  }
+
+  const admin = adminClient();
+  const [profilesRes, usersRes] = await Promise.all([
+    admin.from("profiles").select("id, auth_id, phone_number, date_of_birth"),
+    admin.auth.admin.listUsers({ perPage: 1000 }),
+  ]);
+
+  if (profilesRes.error) return { ok: false, message: profilesRes.error.message };
+  if (usersRes.error) return { ok: false, message: usersRes.error.message };
+
+  const emailByAuth = new Map<string, string>();
+  for (const u of usersRes.data?.users ?? []) {
+    if (u.id && u.email) emailByAuth.set(u.id, u.email);
+  }
+
+  const result: Record<
+    string,
+    { email: string; phoneNumber: string | null; dateOfBirth: string | null }
+  > = {};
+  for (const p of (profilesRes.data ?? []) as Array<Record<string, unknown>>) {
+    const id = p.id as string;
+    const authId = p.auth_id as string | null;
+    result[id] = {
+      email: (authId ? emailByAuth.get(authId) : undefined) ?? "-",
+      phoneNumber: (p.phone_number as string | null) ?? null,
+      dateOfBirth: (p.date_of_birth as string | null) ?? null,
+    };
+  }
+  return { ok: true, data: result };
+}
+
+export async function resetStaffPasswordAction(
+  profileId: string,
+  newPassword: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const session = await getSessionProfile();
+  if (!session) return { ok: false, message: "Sesi tidak valid." };
+  if (!canSession(session, "staff.view_credentials")) {
+    return { ok: false, message: "Peran Anda tidak berwenang mereset password staf." };
+  }
+  if (!newPassword || newPassword.length < 8) {
+    return { ok: false, message: "Password baru minimal 8 karakter." };
+  }
+
+  const admin = adminClient();
+  const { data: target, error: pErr } = await admin
+    .from("profiles")
+    .select("id, auth_id, full_name")
+    .eq("id", profileId)
+    .maybeSingle();
+
+  if (pErr || !target?.auth_id) {
+    return { ok: false, message: pErr?.message ?? "Akun auth staf tidak ditemukan." };
+  }
+
+  const { error: uErr } = await admin.auth.admin.updateUserById(target.auth_id as string, {
+    password: newPassword,
+  });
+  if (uErr) return { ok: false, message: uErr.message };
+
+  await admin.from("activity_logs").insert({
+    actor_id: session.id,
+    action: "staff.password_reset_manual",
+    entity: "profiles",
+    entity_id: profileId,
+    metadata: {
+      target_name: target.full_name,
+    },
+  } as any);
+
+  return { ok: true };
+}

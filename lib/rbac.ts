@@ -44,8 +44,11 @@ export function roleLabel(value: unknown): string {
 export const PERMISSIONS = [
   /* Absensi */
   "attendance.self",
+  "attendance.proxy",
   "attendance.audit",
+  "attendance.edit_manual",
   "attendance.manage_location",
+  "attendance.manage_schedule",
 
   /* Izin / cuti / sakit */
   "time_off.request",
@@ -98,6 +101,7 @@ export const PERMISSIONS = [
 
   /* Administrasi */
   "staff.manage",
+  "staff.view_credentials",
   "services.manage",
   "services.workflow_manage",
   "branch.switch",
@@ -180,10 +184,13 @@ export const PERMISSION_MODULES: readonly PermissionModule[] = [
     description: "Absen biometrik, pengajuan izin/cuti, rekap staf, dan lokasi GPS cabang",
     items: [
       { key: "attendance.self", label: "Absensi Harian Pribadi", actionType: "Create" },
+      { key: "attendance.proxy", label: "Absenkan & Daftarkan Wajah Rekan Tanpa HP (Kiosk)", actionType: "Create" },
       { key: "time_off.request", label: "Ajukan Izin, Cuti & Sakit", actionType: "Create" },
       { key: "attendance.audit", label: "Lihat Rekap Kehadiran Staf", actionType: "Read" },
+      { key: "attendance.edit_manual", label: "Koreksi / Edit Manual Data Absensi Staf", actionType: "Update" },
       { key: "time_off.decide", label: "Setujui / Tolak Izin & Cuti", actionType: "Approve" },
       { key: "attendance.manage_location", label: "Atur Titik Lokasi GPS Absen", actionType: "Update" },
+      { key: "attendance.manage_schedule", label: "Atur Jam Masuk & Pulang Manual per Staf", actionType: "Update" },
     ],
   },
   {
@@ -208,6 +215,7 @@ export const PERMISSION_MODULES: readonly PermissionModule[] = [
       { key: "branch.switch", label: "Pindah / Pantau Lintas Cabang", actionType: "Scope" },
       { key: "branch.manage", label: "Kelola Pengaturan Cabang", actionType: "Update" },
       { key: "staff.manage", label: "Kelola Akun Staf & Verifikasi Wajah", actionType: "Update" },
+      { key: "staff.view_credentials", label: "Lihat Email, No. HP, Tgl Lahir & Reset Password Staf", actionType: "Update" },
       { key: "services.manage", label: "Kelola Jasa POS & Resep Bahan", actionType: "Update" },
       { key: "services.workflow_manage", label: "Atur Step Workflow Jasa & Add-on", actionType: "Update" },
       { key: "commission.manage", label: "Atur Tarif Komisi Karyawan", actionType: "Update" },
@@ -244,6 +252,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   ],
   kepala_karyawan: [
     "attendance.self",
+    "attendance.proxy",
     "attendance.audit",
     "time_off.request",
     "time_off.decide",
@@ -303,8 +312,10 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   ],
   manager: [
     "attendance.self",
+    "attendance.proxy",
     "attendance.audit",
     "attendance.manage_location",
+    "attendance.manage_schedule",
     "time_off.request",
     "time_off.decide",
     "pos.create",
@@ -334,8 +345,11 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   ],
   maintainer: [
     "attendance.self",
+    "attendance.proxy",
     "attendance.audit",
+    "attendance.edit_manual",
     "attendance.manage_location",
+    "attendance.manage_schedule",
     "time_off.request",
     "time_off.decide",
     "pos.create",
@@ -363,6 +377,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "warranty.manage",
     "whatsapp.draft",
     "staff.manage",
+    "staff.view_credentials",
     "services.manage",
     "services.workflow_manage",
     "branch.switch",
@@ -376,8 +391,11 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   ],
   owner: [
     "attendance.self",
+    "attendance.proxy",
     "attendance.audit",
+    "attendance.edit_manual",
     "attendance.manage_location",
+    "attendance.manage_schedule",
     "time_off.request",
     "time_off.decide",
     "pos.create",
@@ -404,6 +422,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "warranty.manage",
     "whatsapp.draft",
     "staff.manage",
+    "staff.view_credentials",
     "services.manage",
     "services.workflow_manage",
     "branch.switch",

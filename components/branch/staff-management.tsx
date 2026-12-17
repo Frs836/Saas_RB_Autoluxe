@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { initials } from "@/lib/format";
 import { Icon } from "@/components/ui/icon";
 import { adjustOffInLieuAction } from "@/app/actions/izin";
+import { resetStaffPasswordAction } from "@/app/actions/staff";
 
 export type ManagedStaff = {
   id: string;
@@ -20,6 +21,11 @@ export type ManagedStaff = {
   offInLieuBalance?: number;
   facePhotoUrl: string | null;
   faceStatus: string;
+  email?: string;
+  phoneNumber?: string | null;
+  dateOfBirth?: string | null;
+  customOpenTime?: string | null;
+  customCloseTime?: string | null;
 };
 
 const JABATAN: { value: string; label: string }[] = [
@@ -63,11 +69,15 @@ export function StaffManagement({
   branches,
   bisaUbahJabatan,
   bisaHapus = false,
+  bisaLihatKredensial = false,
+  bisaAturJamKerja = false,
 }: {
   staff: ManagedStaff[];
   branches: { id: string; name: string }[];
   bisaUbahJabatan: boolean;
   bisaHapus?: boolean;
+  bisaLihatKredensial?: boolean;
+  bisaAturJamKerja?: boolean;
 }) {
   const router = useRouter();
   const [terbuka, setTerbuka] = useState<string | null>(null);
@@ -79,6 +89,53 @@ export function StaffManagement({
     amount: number;
     reason: string;
   } | null>(null);
+  const [scheduleDraft, setScheduleDraft] = useState<
+    Record<string, { open: string; close: string }>
+  >({});
+  const [resetPwDraft, setResetPwDraft] = useState<Record<string, string>>({});
+
+  async function saveCustomSchedule(s: ManagedStaff) {
+    const draft = scheduleDraft[s.id] ?? {
+      open: s.customOpenTime ?? "",
+      close: s.customCloseTime ?? "",
+    };
+    setSibuk(s.id);
+    setError(null);
+    setSukses(null);
+    const supabase = createClient();
+    const { error: rpcErr } = await (supabase as any).rpc("update_staff_schedule_times", {
+      p_profile_id: s.id,
+      p_work_schedule: s.workSchedule,
+      p_custom_open_time: draft.open.trim() || null,
+      p_custom_close_time: draft.close.trim() || null,
+    });
+    setSibuk(null);
+    if (rpcErr) {
+      setError(`Gagal menyimpan jam kerja: ${rpcErr.message}`);
+      return;
+    }
+    setSukses(`Jam kerja manual ${s.fullName} tersimpan.`);
+    router.refresh();
+  }
+
+  async function handleManualPasswordReset(s: ManagedStaff) {
+    const pw = (resetPwDraft[s.id] ?? "").trim();
+    if (pw.length < 8) {
+      setError("Password baru minimal 8 karakter.");
+      return;
+    }
+    setSibuk(s.id);
+    setError(null);
+    setSukses(null);
+    const res = await resetStaffPasswordAction(s.id, pw);
+    setSibuk(null);
+    if (!res.ok) {
+      setError(`Gagal reset password: ${res.message}`);
+      return;
+    }
+    setResetPwDraft((prev) => ({ ...prev, [s.id]: "" }));
+    setSukses(`Password baru untuk ${s.fullName} berhasil ditetapkan.`);
+  }
   // Track IDs whose photo failed to load so we fall back to initials
   const [photoError, setPhotoError] = useState<Set<string>>(new Set());
   const handlePhotoError = useCallback((id: string) => {
@@ -495,6 +552,103 @@ export function StaffManagement({
                     )
                   ) : null}
                 </div>
+
+                {bisaAturJamKerja && (
+                  <div className="p-3 rounded-[8px] bg-surface-container-low border border-border flex flex-col gap-2">
+                    <span className="font-caption text-caption font-semibold text-text-primary flex items-center gap-1.5">
+                      <Icon name="schedule" className="text-[17px] text-primary" />
+                      Jam Masuk &amp; Pulang Manual (Opsional)
+                    </span>
+                    <p className="font-micro-badge text-micro-badge text-text-muted">
+                      Kosongkan untuk mengikuti jadwal default cabang (Lapangan 07:30 / Kantor 10:00).
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="flex flex-col gap-0.5">
+                        <span className="text-[10px] text-text-muted">Jam Masuk</span>
+                        <input
+                          type="time"
+                          value={scheduleDraft[s.id]?.open ?? s.customOpenTime ?? ""}
+                          onChange={(e) =>
+                            setScheduleDraft((prev) => ({
+                              ...prev,
+                              [s.id]: {
+                                open: e.target.value,
+                                close: prev[s.id]?.close ?? s.customCloseTime ?? "",
+                              },
+                            }))
+                          }
+                          className="h-9 px-2 rounded-[6px] border border-border bg-surface text-[12px]"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span className="text-[10px] text-text-muted">Jam Pulang</span>
+                        <input
+                          type="time"
+                          value={scheduleDraft[s.id]?.close ?? s.customCloseTime ?? ""}
+                          onChange={(e) =>
+                            setScheduleDraft((prev) => ({
+                              ...prev,
+                              [s.id]: {
+                                open: prev[s.id]?.open ?? s.customOpenTime ?? "",
+                                close: e.target.value,
+                              },
+                            }))
+                          }
+                          className="h-9 px-2 rounded-[6px] border border-border bg-surface text-[12px]"
+                        />
+                      </label>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={sibukBaris}
+                        onClick={() => void saveCustomSchedule(s)}
+                        className="px-3 h-8 rounded-[6px] bg-primary text-white font-caption text-[11px] font-semibold disabled:opacity-50"
+                      >
+                        Simpan Jam Kerja
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {bisaLihatKredensial && (
+                  <div className="p-3 rounded-[8px] bg-indigo-50/60 border border-indigo-200 flex flex-col gap-2">
+                    <span className="font-caption text-caption font-semibold text-indigo-900 flex items-center gap-1.5">
+                      <Icon name="badge" className="text-[17px] text-indigo-600" />
+                      Data Akun &amp; Reset Password (Maintainer)
+                    </span>
+                    <div className="grid grid-cols-1 gap-1 text-[12px] text-slate-700">
+                      <p>
+                        Email: <strong className="font-mono">{s.email ?? "-"}</strong>
+                      </p>
+                      <p>
+                        No. HP / WA: <strong>{s.phoneNumber || "-"}</strong>
+                      </p>
+                      <p>
+                        Tanggal Lahir: <strong>{s.dateOfBirth || "-"}</strong>
+                      </p>
+                    </div>
+                    <div className="flex gap-2 pt-1 border-t border-indigo-200/80">
+                      <input
+                        type="text"
+                        value={resetPwDraft[s.id] ?? ""}
+                        onChange={(e) =>
+                          setResetPwDraft((prev) => ({ ...prev, [s.id]: e.target.value }))
+                        }
+                        placeholder="Set password baru (min 8 karakter)"
+                        className="flex-1 h-9 px-2.5 rounded-[6px] border border-indigo-200 bg-white text-[12px]"
+                      />
+                      <button
+                        type="button"
+                        disabled={sibukBaris}
+                        onClick={() => void handleManualPasswordReset(s)}
+                        className="h-9 px-3 rounded-[6px] bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-body-bold disabled:opacity-50"
+                      >
+                        Set Password
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : null}
           </article>

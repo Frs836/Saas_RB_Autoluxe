@@ -19,6 +19,10 @@ export type CashFlowTx = {
   category: string;
   is_refund?: boolean;
   description: string | null;
+  order_notes?: string | null;
+  item_notes?: string | null;
+  license_plate?: string | null;
+  vehicle_model?: string | null;
   payment_method: string;
   order_id: string | null;
   actor_name?: string;
@@ -137,7 +141,19 @@ export type CashBalanceSummary = {
   cash_on_hand: number;
 };
 
-type PeriodMode = "daily" | "weekly" | "monthly" | "quarterly";
+type PeriodMode = "daily" | "weekly" | "monthly" | "quarterly" | "custom";
+
+function cutoff28Range(refIso: string): { from: string; to: string } {
+  const [y, m, d] = refIso.split("-").map(Number);
+  if ((d || 1) >= 29) {
+    const start = `${y}-${String(m).padStart(2, "0")}-29`;
+    const next = new Date(Date.UTC(y, m, 28));
+    return { from: start, to: next.toISOString().slice(0, 10) };
+  }
+  const prev = new Date(Date.UTC(y, (m || 1) - 2, 29));
+  const end = `${y}-${String(m).padStart(2, "0")}-28`;
+  return { from: prev.toISOString().slice(0, 10), to: end };
+}
 
 const METHOD_LABEL: Record<string, string> = {
   cash: "Tunai",
@@ -255,6 +271,9 @@ export function UnifiedFinanceView({
     } else if (nextMode === "monthly") {
       const { from: f, to: t } = monthRange(selectedMonth);
       loadPeriod(f, t);
+    } else if (nextMode === "custom") {
+      const { from: f, to: t } = cutoff28Range(todayIso);
+      loadPeriod(f, t);
     } else {
       const [y, m] = todayIso.slice(0, 7).split("-").map(Number);
       const startDt = new Date(Date.UTC(y, m - 3, 1));
@@ -310,7 +329,7 @@ export function UnifiedFinanceView({
     });
   }, [mode, report, selectedDay]);
 
-  const supportsShiftAudit = mode === "daily" || mode === "weekly" || mode === "monthly";
+  const supportsShiftAudit = mode === "daily" || mode === "weekly" || mode === "monthly" || mode === "custom";
 
   const activeShiftObj = useMemo(() => {
     if (!supportsShiftAudit || selectedShiftKey === "all") return null;
@@ -511,13 +530,14 @@ export function UnifiedFinanceView({
     }
 
     const txRows = [
-      ["Tanggal", "Jam WIB", "Jenis", "Kategori", "Keterangan", "Metode", "Petugas", "Nominal"],
+      ["Tanggal", "Jam WIB", "Jenis", "Kategori", "Keterangan", "Catatan Order / Item", "Metode", "Petugas", "Nominal"],
       ...(report.transactions ?? []).map((tx) => [
         tx.date,
         tx.time_wib ?? "",
         tx.type === "in" ? "Masuk" : tx.is_refund ? "Refund Batal" : "Keluar",
         tx.category,
         tx.description ?? "",
+        [tx.order_notes, tx.item_notes].filter(Boolean).join(" | "),
         METHOD_LABEL[tx.payment_method] ?? tx.payment_method,
         tx.actor_name ?? "",
         tx.type === "in" ? tx.amount : -tx.amount,
@@ -533,12 +553,13 @@ export function UnifiedFinanceView({
       {/* 4 Tab Periode Utama */}
       <div className="clay-card rounded-[10px] p-3 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 flex-1">
             {([
               { key: "daily", label: "Harian (Shift)" },
               { key: "weekly", label: "Mingguan (7 Hari)" },
               { key: "monthly", label: "Bulanan" },
               { key: "quarterly", label: "3 Bulan" },
+              { key: "custom", label: "Tutup Buku / Range" },
             ] as const).map((tab) => (
               <button
                 key={tab.key}
@@ -604,6 +625,46 @@ export function UnifiedFinanceView({
             <span className="font-caption text-caption text-text-secondary">
               Periode: <b>{fmtDateId(from)}</b> s/d <b>{fmtDateId(to)}</b>
             </span>
+          )}
+          {mode === "custom" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5">
+                <span className="font-caption text-caption text-text-muted">Dari:</span>
+                <input
+                  type="date"
+                  value={from}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    loadPeriod(val, to < val ? val : to);
+                  }}
+                  className="h-10 px-2.5 rounded-[8px] border border-border-strong bg-surface font-body text-[13px] text-text-primary outline-none"
+                />
+              </label>
+              <label className="flex items-center gap-1.5">
+                <span className="font-caption text-caption text-text-muted">Sampai:</span>
+                <input
+                  type="date"
+                  value={to}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    loadPeriod(from > val ? val : from, val);
+                  }}
+                  className="h-10 px-2.5 rounded-[8px] border border-border-strong bg-surface font-body text-[13px] text-text-primary outline-none"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  const r = cutoff28Range(todayIso);
+                  loadPeriod(r.from, r.to);
+                }}
+                className="h-10 px-3 rounded-[8px] bg-indigo-50 border border-indigo-200 text-indigo-700 font-caption text-caption font-semibold hover:bg-indigo-100"
+              >
+                Siklus Tgl 29 → 28
+              </button>
+            </div>
           )}
           {supportsShiftAudit && (
             <label className="flex items-center gap-2 flex-1 min-w-[230px]">
@@ -1056,6 +1117,11 @@ export function UnifiedFinanceView({
                   <p className="font-caption text-caption text-text-primary truncate">
                     {tx.description || tx.category}
                   </p>
+                  {(tx.order_notes || tx.item_notes) && (
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/70 rounded px-2 py-0.5 mt-0.5 inline-block max-w-full truncate">
+                      Catatan: {[tx.order_notes, tx.item_notes].filter(Boolean).join(" • ")}
+                    </p>
+                  )}
                   <p className="text-[11px] text-text-muted tabular-nums">
                     {tx.date} {tx.time_wib ? `${tx.time_wib} WIB` : ""} • {tx.category}
                     {tx.actor_name ? ` • ${tx.actor_name}` : ""}

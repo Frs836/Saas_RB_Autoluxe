@@ -25,7 +25,7 @@ import { Icon } from "@/components/ui/icon";
 
 
 /** Mode tampilan rekap. Harian tetap dipakai untuk melihat rincian satu hari. */
-type Mode = "harian" | "bulanan" | "tiga_bulan";
+type Mode = "harian" | "mingguan" | "bulanan" | "tiga_bulan";
 
 type Staff = {
   id: string;
@@ -180,6 +180,7 @@ export function RekapConsole({
   staff,
   todayLogs,
   kasStatus,
+  canEditManual = false,
 }: {
   profile: { id: string; fullName: string; role: string; roleLabel: string };
   branch: BranchConfig;
@@ -194,6 +195,7 @@ export function RekapConsole({
   staff: Staff[];
   todayLogs: Log[];
   kasStatus: { opening: number; status: string } | null;
+  canEditManual?: boolean;
 }) {
   const [date, setDate] = useState(today);
   const isToday = date === today;
@@ -214,6 +216,39 @@ export function RekapConsole({
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [manualModal, setManualModal] = useState<{
+    staff: Staff;
+    status: string;
+    clockIn: string;
+    clockOut: string;
+    lateReason: string;
+    notes: string;
+  } | null>(null);
+  const [manualBusy, setManualBusy] = useState(false);
+  const [manualError, setManualError] = useState<string | null>(null);
+
+  async function saveManualAttendance() {
+    if (!manualModal) return;
+    setManualBusy(true);
+    setManualError(null);
+    const supabase = createClient();
+    const { error: rpcErr } = await (supabase as any).rpc("manual_upsert_attendance_log", {
+      p_profile_id: manualModal.staff.id,
+      p_date: date,
+      p_status: manualModal.status,
+      p_clock_in_wib: manualModal.clockIn.trim() || null,
+      p_clock_out_wib: manualModal.clockOut.trim() || null,
+      p_late_reason: manualModal.lateReason.trim() || null,
+      p_notes: manualModal.notes.trim() || "Koreksi manual oleh Maintainer",
+    });
+    setManualBusy(false);
+    if (rpcErr) {
+      setManualError(rpcErr.message);
+      return;
+    }
+    setManualModal(null);
+    window.location.reload();
+  }
 
   // Konfigurasi cabang yang relevan untuk satu orang. Saat satu cabang
   // dipilih semua orang memakai config itu; saat lintas cabang, tiap orang
@@ -267,15 +302,17 @@ export function RekapConsole({
 
   // Rentang yang dimuat diturunkan dari mode, bukan disimpan di state, supaya
   // tidak ada render kedua hanya untuk menyelaraskan keduanya.
-  const rentang = useMemo(
-    () =>
-      mode === "bulanan"
-        ? monthBounds(bulan)
-        : mode === "tiga_bulan"
-          ? rollingMonths(today)
-          : { from: today, to: today },
-    [mode, bulan, today],
-  );
+  const rentang = useMemo(() => {
+    if (mode === "bulanan") return monthBounds(bulan);
+    if (mode === "tiga_bulan") return rollingMonths(today);
+    if (mode === "mingguan") {
+      const [y, m, d] = today.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+      dt.setUTCDate(dt.getUTCDate() - 6);
+      return { from: dt.toISOString().slice(0, 10), to: today };
+    }
+    return { from: today, to: today };
+  }, [mode, bulan, today]);
 
   useEffect(() => {
     if (mode === "harian") return;
@@ -664,6 +701,7 @@ export function RekapConsole({
               {(
                 [
                   { key: "harian", label: "Harian", icon: "today" },
+                  { key: "mingguan", label: "Mingguan", icon: "view_week" },
                   { key: "bulanan", label: "Bulanan", icon: "calendar_month" },
                   { key: "tiga_bulan", label: "3 Bulan", icon: "date_range" },
                 ] as { key: Mode; label: string; icon: string }[]
@@ -787,6 +825,7 @@ export function RekapConsole({
           perTanggal={perTanggal}
           ringkasanBulan={ringkasanBulan}
           ringkasanPerStaff={ringkasanPerStaff}
+          auditLogs={auditLogs}
           rentang={rentang}
           memuat={auditLoading}
           galat={auditError}
@@ -1105,9 +1144,56 @@ export function RekapConsole({
                               Selfie
                             </button>
                           ) : null}
+                          {canEditManual ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setManualError(null);
+                                setManualModal({
+                                  staff: person,
+                                  status: log.status,
+                                  clockIn: log.clockIn ? formatTimeWib(log.clockIn) : "",
+                                  clockOut: log.clockOut ? formatTimeWib(log.clockOut) : "",
+                                  lateReason: log.lateReason ?? "",
+                                  notes: log.notes ?? "",
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-caption text-caption"
+                            >
+                              <Icon name="edit" className="text-[13px]" />
+                              Koreksi
+                            </button>
+                          ) : null}
                         </div>
+                        {log.lateReason ? (
+                          <div className="mt-1.5 px-2.5 py-1.5 rounded-[8px] bg-amber-50 border border-amber-200/80 text-[11px] text-amber-900">
+                            <strong>Alasan Telat:</strong> {log.lateReason}
+                          </div>
+                        ) : null}
                       </>
                     )}
+                    {!log && canEditManual ? (
+                      <div className="mt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setManualError(null);
+                            setManualModal({
+                              staff: person,
+                              status: "hadir",
+                              clockIn: "07:30",
+                              clockOut: "",
+                              lateReason: "",
+                              notes: "",
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-caption text-caption"
+                        >
+                          <Icon name="edit" className="text-[13px]" />
+                          Input / Koreksi Absen Manual
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -1123,6 +1209,104 @@ export function RekapConsole({
           Face ID
         </p>
       </section>
+
+      {manualModal ? (
+        <Modal
+          open={Boolean(manualModal)}
+          onClose={() => !manualBusy && setManualModal(null)}
+          title={`Koreksi Absen: ${manualModal.staff.fullName} (${date})`}
+        >
+          <div className="flex flex-col gap-3">
+            {manualError ? (
+              <div className="p-2.5 rounded-[8px] bg-danger-surface border border-red-200 text-danger-text text-[12px]">
+                {manualError}
+              </div>
+            ) : null}
+            <label className="flex flex-col gap-1">
+              <span className="font-caption text-caption text-text-secondary">Status Kehadiran</span>
+              <select
+                value={manualModal.status}
+                onChange={(e) =>
+                  setManualModal((prev) => (prev ? { ...prev, status: e.target.value } : null))
+                }
+                className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface text-[13px]"
+              >
+                <option value="hadir">Hadir</option>
+                <option value="izin">Izin</option>
+                <option value="sakit">Sakit</option>
+                <option value="libur_shift">Libur Shift</option>
+                <option value="alpha">Alpha</option>
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="flex flex-col gap-1">
+                <span className="font-caption text-caption text-text-secondary">Jam Masuk (WIB)</span>
+                <input
+                  type="time"
+                  value={manualModal.clockIn}
+                  onChange={(e) =>
+                    setManualModal((prev) => (prev ? { ...prev, clockIn: e.target.value } : null))
+                  }
+                  className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface text-[13px]"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-caption text-caption text-text-secondary">Jam Pulang (WIB)</span>
+                <input
+                  type="time"
+                  value={manualModal.clockOut}
+                  onChange={(e) =>
+                    setManualModal((prev) => (prev ? { ...prev, clockOut: e.target.value } : null))
+                  }
+                  className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface text-[13px]"
+                />
+              </label>
+            </div>
+            <label className="flex flex-col gap-1">
+              <span className="font-caption text-caption text-text-secondary">Alasan Keterlambatan (Opsional)</span>
+              <input
+                type="text"
+                value={manualModal.lateReason}
+                onChange={(e) =>
+                  setManualModal((prev) => (prev ? { ...prev, lateReason: e.target.value } : null))
+                }
+                placeholder="Alasan telat jika ada..."
+                className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface text-[13px]"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-caption text-caption text-text-secondary">Catatan Koreksi</span>
+              <input
+                type="text"
+                value={manualModal.notes}
+                onChange={(e) =>
+                  setManualModal((prev) => (prev ? { ...prev, notes: e.target.value } : null))
+                }
+                placeholder="cth. Jaringan error saat absen pagi"
+                className="h-10 px-3 rounded-[8px] border border-border-strong bg-surface text-[13px]"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={manualBusy}
+                onClick={() => setManualModal(null)}
+                className="px-4 py-2 rounded-[8px] border border-border-strong text-text-secondary text-[13px]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={manualBusy}
+                onClick={() => void saveManualAttendance()}
+                className="px-4 py-2 rounded-[8px] primary-gradient text-white text-[13px] font-semibold disabled:opacity-50"
+              >
+                {manualBusy ? "Menyimpan..." : "Simpan Koreksi"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
 
       {/* Modal verifikasi selfie */}
       {modal ? (
@@ -1159,6 +1343,7 @@ function BulananPanel({
   perTanggal,
   ringkasanBulan,
   ringkasanPerStaff,
+  auditLogs,
   rentang,
   memuat,
   galat,
@@ -1174,6 +1359,7 @@ function BulananPanel({
     string,
     { nama: string; peran: string; hadir: number; late: number; menit: number; izin: number },
   ][];
+  auditLogs: AuditLog[];
   rentang: { from: string; to: string };
   memuat: boolean;
   galat: string | null;
@@ -1272,7 +1458,7 @@ function BulananPanel({
       ) : (
         <div className="bg-surface rounded-[20px] clay-card p-4">
           <span className="font-headline-3 text-headline-3 text-text-primary">
-            Tiga Bulan Terakhir
+            {mode === "mingguan" ? "Rekap Mingguan (7 Hari Terakhir)" : "Tiga Bulan Terakhir"}
           </span>
           <p className="font-caption text-caption text-text-secondary mt-1">
             {rentang.from} sampai {rentang.to}
@@ -1328,6 +1514,48 @@ function BulananPanel({
             String(v.izin),
           ])}
         />
+      ) : null}
+
+      {!memuat && ringkasanPerStaff.length > 0 ? (
+        <div className="bg-surface rounded-[20px] clay-card p-4 flex flex-col gap-3">
+          <span className="font-headline-3 text-headline-3 text-text-primary">
+            Preview Alasan Keterlambatan per Akun
+          </span>
+          <div className="flex flex-col gap-2">
+            {ringkasanPerStaff.map(([pid, v]) => {
+              const lateItems = (auditLogs ?? []).filter(
+                (l) => l.profileId === pid && (l.lateMinutes ?? 0) > 0,
+              );
+              if (lateItems.length === 0) return null;
+              return (
+                <div
+                  key={pid}
+                  className="p-3 rounded-[10px] bg-surface-container-low border border-border flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-body-bold text-[13px] text-text-primary">{v.nama}</span>
+                    <span className="text-[11px] font-bold text-warning-text">
+                      {v.late}x telat ({v.menit} menit)
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    {lateItems.map((li, idx) => (
+                      <div
+                        key={`${li.date}-${idx}`}
+                        className="text-[11px] text-slate-700 bg-amber-50/80 border border-amber-200/70 rounded px-2 py-1 flex flex-wrap items-center justify-between gap-1"
+                      >
+                        <span>
+                          <b>{li.date}</b> ({li.lateMinutes}m telat):{" "}
+                          {li.lateReason ? li.lateReason : <i className="text-text-muted">Tanpa alasan</i>}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       ) : null}
 
       {!memuat && !galat && auditKosongTXT(ringkasanPerStaff, ringkasanBulan) ? (

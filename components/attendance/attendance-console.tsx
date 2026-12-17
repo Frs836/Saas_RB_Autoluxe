@@ -691,6 +691,8 @@ export function AttendanceConsole({
     if (!capturedDescriptor) return;
     if (gps.status !== "success") return;
     if (!branchConfigured) return;
+    // Saat terlambat, JANGAN auto-submit saat mengetik 5 karakter! Biarkan staf selesai mengetik alasan penuh lalu klik tombol kirim.
+    if (mode === "checkin" && isLate) return;
     if (mode === "checkin" && !lateReasonValid) return;
     autoSubmitRef.current = true;
     setTimeout(() => {
@@ -701,6 +703,7 @@ export function AttendanceConsole({
     gps.status,
     branchConfigured,
     mode,
+    isLate,
     lateReasonValid,
     busy,
     handleSubmit,
@@ -1378,20 +1381,22 @@ export function AttendanceConsole({
             <Icon name="verified" className="text-[22px]" />
             Absensi hari ini sudah lengkap
           </div>
-        ) : error ? (
+        ) : (error || (mode === "checkin" && isLate && capturedDescriptor)) ? (
           <button
             type="button"
             onClick={handleSubmit}
             disabled={!canSubmit || busy !== null}
             className="w-full h-11 rounded-[8px] primary-gradient text-white font-bold text-[14px] flex items-center justify-center gap-2.5 clay-glow hover:opacity-95 transition-opacity disabled:opacity-60"
           >
-            <Icon name="restart_alt" className="text-[22px]" />
+            <Icon name={error ? "restart_alt" : "send"} className="text-[22px]" />
             <span className="tracking-wide uppercase">
               {busy === "submit"
                 ? "Mengirim..."
                 : mode === "checkout"
                   ? "Coba Kirim Check-Out Lagi"
-                  : "Coba Kirim Absen Lagi"}
+                  : isLate
+                    ? "Kirim Alasan & Absen Masuk"
+                    : "Coba Kirim Absen Lagi"}
             </span>
           </button>
         ) : null}

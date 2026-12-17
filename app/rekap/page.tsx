@@ -175,6 +175,8 @@ export default async function RekapPage() {
     notes: row.notes as string | null,
   }));
 
+  const canEditManual = can(role, "attendance.edit_manual", session.permissions);
+
   return (
     <div className="flex flex-col w-full min-h-screen pb-nav-plain lg:pb-8">
       <SubPageHeader
@@ -225,6 +227,7 @@ export default async function RekapPage() {
         today={today}
         staff={staff}
         todayLogs={todayLogs}
+        canEditManual={canEditManual}
         kasStatus={
           handoffRes.data
             ? { opening: Number(handoffRes.data.opening_cash ?? 0), status: handoffRes.data.status as string }

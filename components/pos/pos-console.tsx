@@ -14,6 +14,7 @@ import {
   COATING_APPLICATION_AREAS,
   isCoatingServiceName,
 } from "@/lib/coating-passport";
+import { TrackingQrBadge } from "@/components/garansi/tracking-qr-badge";
 import { formatRupiah, formatTimeWib } from "@/lib/format";
 import { ThermalPrintButton } from "@/components/pos/thermal-print-button";
 import { OrderPaymentModal, type PayableOrder } from "@/components/pos/order-payment-modal";
@@ -815,6 +816,9 @@ export function PosConsole({
             <span className="font-body-bold text-body-bold text-text-primary">
               {result.trackingToken}
             </span>
+            <div className="mt-2">
+              <TrackingQrBadge trackingToken={result.trackingToken} compact />
+            </div>
             <span className="font-caption text-caption text-text-muted mt-2">
               Total
             </span>

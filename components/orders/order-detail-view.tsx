@@ -21,6 +21,7 @@ import { Modal } from "@/components/ui/modal";
 import { OrderPaymentModal } from "@/components/pos/order-payment-modal";
 import { FixPaymentMethodModal } from "@/components/pos/fix-payment-method-modal";
 import { WarrantyQrCard } from "@/components/garansi/warranty-qr-card";
+import { TrackingQrBadge } from "@/components/garansi/tracking-qr-badge";
 import {
   COATING_APPLICATION_AREAS,
   isCoatingServiceName,
@@ -1289,6 +1290,10 @@ export function OrderDetailView({
               {inspections.length} foto
             </span>
           </div>
+
+          {order.trackingToken ? (
+            <TrackingQrBadge trackingToken={order.trackingToken} compact />
+          ) : null}
 
           {warranty ? (
             <WarrantyQrCard

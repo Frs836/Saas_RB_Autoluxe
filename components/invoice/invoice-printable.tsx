@@ -9,6 +9,8 @@ import { sizeLabel, whatsappLink, type VehicleSize } from "@/lib/pos";
 import { isCapacitorNative } from "@/lib/capacitor-notifications";
 import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
+import { TrackingQrBadge } from "@/components/garansi/tracking-qr-badge";
+import { WarrantyQrCard } from "@/components/garansi/warranty-qr-card";
 
 export type InvoicePaymentItem = {
   id: string;
@@ -657,6 +659,19 @@ export function InvoicePrintable({ data }: { data: PrintableInvoiceData }) {
                 <span className="font-bold">{formatDateWib(data.warranty.endDate)}</span>.
                 Klaim garansi berlaku di seluruh workshop resmi RB Autoluxe dengan menunjukkan nomor invoice atau kode garansi ini.
               </p>
+              <WarrantyQrCard
+                warrantyCode={data.warranty.warrantyCode}
+                startDate={data.warranty.startDate}
+                endDate={data.warranty.endDate}
+                status={data.warranty.status}
+                compact
+              />
+            </div>
+          ) : null}
+
+          {data.trackingToken ? (
+            <div className="max-w-sm">
+              <TrackingQrBadge trackingToken={data.trackingToken} compact />
             </div>
           ) : null}
 

@@ -33,6 +33,10 @@ export type SvgInvoiceData = {
   branchName?: string | null;
   branchAddress?: string | null;
   hotline?: string | null;
+  trackingToken?: string | null;
+  trackingQrDataUrl?: string | null;
+  warrantyCode?: string | null;
+  warrantyQrDataUrl?: string | null;
   items?: SvgInvoiceItem[];
 };
 
@@ -209,6 +213,32 @@ export function generateInvoiceSvg(data: SvgInvoiceData): string {
     <text x="148.5" y="396.0" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="3.6" font-weight="700" fill="#0284C7">HOTLINE : ${escapeXml(hotlineNo)}</text>
   </g>`;
   svg = replacePathById(svg, "JL. PALANGKARAYA, TUGU, KEC. CIMANGGIS, DEPOK HOTLINE : 0813N2150N974", footerSvg);
+
+  // 8. QR Code Lacak Antrean & Garansi (jika ada)
+  const qrBlocks: string[] = [];
+  if (data.trackingQrDataUrl && data.trackingToken) {
+    qrBlocks.push(`
+      <g id="qr-tracking-block">
+        <rect x="96" y="361" width="21" height="21" rx="1.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="0.4"/>
+        <image x="97" y="362" width="19" height="19" href="${data.trackingQrDataUrl}"/>
+        <text x="106.5" y="384.8" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.5" font-weight="700" fill="#0284C7">LACAK ANTREAN</text>
+        <text x="106.5" y="387.8" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.4" font-weight="600" fill="#334155">${escapeXml(data.trackingToken)}</text>
+      </g>
+    `);
+  }
+  if (data.warrantyQrDataUrl && data.warrantyCode) {
+    qrBlocks.push(`
+      <g id="qr-warranty-block">
+        <rect x="124" y="361" width="21" height="21" rx="1.5" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="0.5"/>
+        <image x="125" y="362" width="19" height="19" href="${data.warrantyQrDataUrl}"/>
+        <text x="134.5" y="384.8" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.5" font-weight="700" fill="#059669">GARANSI RESMI</text>
+        <text x="134.5" y="387.8" text-anchor="middle" font-family="'Montserrat', sans-serif" font-size="2.4" font-weight="600" fill="#065F46">${escapeXml(data.warrantyCode)}</text>
+      </g>
+    `);
+  }
+  if (qrBlocks.length > 0) {
+    svg = svg.replace("</svg>", `${qrBlocks.join("\n")}\n</svg>`);
+  }
 
   return svg;
 }

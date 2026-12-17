@@ -58,6 +58,21 @@ export function buildWarrantyQrValue(warrantyCode: string): string {
 }
 
 /**
+ * Membentuk payload QR Lacak Antrean:
+ * - Jika NEXT_PUBLIC_PUBLIC_WEB_URL sudah diset, hasilkan URL lengkap Web Publik:
+ *   https://<domain>/?lacak=RBA-XXXX#lacak
+ * - Jika belum diset (sebelum hosting), gunakan kode RBA-XXXX langsung.
+ */
+export function buildTrackingQrValue(trackingToken: string): string {
+  const token = trackingToken.trim().toUpperCase();
+  const base = process.env.NEXT_PUBLIC_PUBLIC_WEB_URL?.trim().replace(/\/$/, "");
+  if (base) {
+    return `${base}/?lacak=${encodeURIComponent(token)}#lacak`;
+  }
+  return token;
+}
+
+/**
  * Mengekstrak kode garansi (WRT-...), token tracking (RBA-...), atau query plat dari hasil scan QR.
  * Mendukung baik QR berisi URL penuh maupun teks polos.
  */

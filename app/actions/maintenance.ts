@@ -180,6 +180,7 @@ export async function maintainerMasterWipeAction(params: {
 export async function maintainerDeleteSingleOrderAction(params: {
   orderId: string;
   reason?: string;
+  faceDescriptor?: number[];
 }): Promise<ActionResult> {
   try {
     const session = await getSessionProfile();
@@ -190,7 +191,8 @@ export async function maintainerDeleteSingleOrderAction(params: {
     const supabase = await createClient();
     const { data, error } = await (supabase as any).rpc("maintainer_delete_single_order", {
       p_order_id: params.orderId,
-      p_reason: params.reason ?? "Dihapus permanen oleh Maintainer",
+      p_reason: params.reason ?? "Double Input",
+      p_face_descriptor: params.faceDescriptor ?? null,
     });
     if (error) return { ok: false, message: error.message };
     revalidateAllAppPaths();

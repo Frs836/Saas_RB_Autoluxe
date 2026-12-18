@@ -16,6 +16,7 @@ import {
 import { OrderPaymentModal, type PayableOrder } from "@/components/pos/order-payment-modal";
 import { CancelOrderModal, type CancellableOrder } from "@/components/pos/cancel-order-modal";
 import { FixPaymentMethodModal, type PaymentFixOrder } from "@/components/pos/fix-payment-method-modal";
+import { DeletePermanentOrderModal, type DeletableOrder } from "@/components/pos/delete-permanent-order-modal";
 import { useSingleFlight } from "@/lib/use-single-flight";
 import { useToast } from "@/components/toast";
 import {
@@ -25,7 +26,6 @@ import {
   startOrderWorkAction,
   cancelOrderAction,
 } from "@/app/actions/order-status";
-import { maintainerDeleteSingleOrderAction } from "@/app/actions/maintenance";
 import { exportWorkbookXlsx } from "@/lib/export-xlsx";
 
 export type TeamMember = {
@@ -213,6 +213,7 @@ export function OrderQueue({
   // Modal state
   const [showTeamModal, setShowTeamModal] = useState(false);
   const [claimOrder, setClaimOrder] = useState<QueueOrder | null>(null);
+  const [deletingOrder, setDeletingOrder] = useState<DeletableOrder | null>(null);
   const [availableStaff, setAvailableStaff] = useState<{ id: string; full_name: string; busy: boolean }[]>([]);
   const [selectedStaff, setSelectedStaff] = useState<string[]>([]);
   const [teamModalLoading, setTeamModalLoading] = useState(false);
@@ -330,24 +331,15 @@ export function OrderQueue({
     await exportWorkbookXlsx(XLSX, wb, `Antrean-Order-${todayKey}.xlsx`);
   }
 
-  async function handleDeletePermanent(order: QueueOrder) {
-    const ok = window.confirm(
-      `Hapus permanen order ${order.order_number}?\nData order, arus kas, dan log terkait akan dihapus permanen (bahan baku yang belum di-restore akan dikembalikan ke stok).`,
-    );
-    if (!ok) return;
-    setBusyId(order.id);
-    const res = await maintainerDeleteSingleOrderAction({
-      orderId: order.id,
-      reason: `Hapus permanen dari Antrean (${order.status})`,
+  function handleDeletePermanent(order: QueueOrder) {
+    setDeletingOrder({
+      id: order.id,
+      order_number: order.order_number,
+      license_plate: order.license_plate,
+      vehicle_model: order.vehicle_model,
+      service_package: order.service_package,
+      status: order.status,
     });
-    setBusyId(null);
-    if (!res.ok) {
-      gagal("Gagal", res.message);
-      setError(res.message);
-      return;
-    }
-    sukses("Berhasil", `Order ${order.order_number} dihapus permanen.`);
-    router.refresh();
   }
 
   async function transition(order: QueueOrder, status: string, targetStepIndex?: number) {
@@ -472,6 +464,20 @@ export function OrderQueue({
         order={fixingPaymentOrder}
         onClose={() => setFixingPaymentOrder(null)}
         onSuccess={() => router.refresh()}
+      />
+      <DeletePermanentOrderModal
+        order={deletingOrder}
+        onClose={() => setDeletingOrder(null)}
+        onSuccess={(info) => {
+          const restored = info?.restoredMaterials ?? 0;
+          sukses(
+            "Berhasil",
+            restored > 0
+              ? `Order dihapus permanen & ${restored} item stok dikembalikan ke gudang.`
+              : "Order berhasil dihapus permanen.",
+          );
+          router.refresh();
+        }}
       />
       {/* ── Modal Pilih Tim ── */}
       {claimOrder && (

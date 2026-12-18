@@ -20,6 +20,7 @@ import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
 import { OrderPaymentModal } from "@/components/pos/order-payment-modal";
 import { FixPaymentMethodModal } from "@/components/pos/fix-payment-method-modal";
+import { DeletePermanentOrderModal } from "@/components/pos/delete-permanent-order-modal";
 import { WarrantyQrCard } from "@/components/garansi/warranty-qr-card";
 import { TrackingQrBadge } from "@/components/garansi/tracking-qr-badge";
 import {
@@ -132,6 +133,7 @@ type Props = {
   canEditDetails?: boolean;
   canEditItems?: boolean;
   canFixPaymentMethod?: boolean;
+  canDeletePermanent?: boolean;
   catalogServices?: PosService[];
 };
 
@@ -204,6 +206,7 @@ export function OrderDetailView({
   canEditDetails = false,
   canEditItems = false,
   canFixPaymentMethod = false,
+  canDeletePermanent = false,
   catalogServices = [],
 }: Props) {
   const router = useRouter();
@@ -223,6 +226,7 @@ export function OrderDetailView({
   const [busy, setBusy] = useState(false);
   const [showPayModal, setShowPayModal] = useState(false);
   const [showFixMethodModal, setShowFixMethodModal] = useState(false);
+  const [showDeletePermanentModal, setShowDeletePermanentModal] = useState(false);
   const [fixPaymentTarget, setFixPaymentTarget] = useState<{
     id: string;
     method: string;
@@ -1212,9 +1216,9 @@ export function OrderDetailView({
             </div>
           ) : null}
 
-          {(canEditDetails || canEditItems) && order.status !== "cancelled" && (
+          {(canEditDetails || canEditItems || canDeletePermanent) && (
             <div className="pt-1 flex flex-wrap gap-2">
-              {canEditDetails && (
+              {canEditDetails && order.status !== "cancelled" && (
                 <button
                   type="button"
                   onClick={openEditDetailsModal}
@@ -1224,7 +1228,7 @@ export function OrderDetailView({
                   Edit Data Order
                 </button>
               )}
-              {canEditItems && order.status !== "diserahkan" && (
+              {canEditItems && order.status !== "cancelled" && order.status !== "diserahkan" && (
                 <button
                   type="button"
                   onClick={openEditItemsModal}
@@ -1232,6 +1236,16 @@ export function OrderDetailView({
                 >
                   <Icon name="edit_note" className="text-[17px]" />
                   Edit / Tambah Item &amp; Add-on Invoice
+                </button>
+              )}
+              {canDeletePermanent && (
+                <button
+                  type="button"
+                  onClick={() => setShowDeletePermanentModal(true)}
+                  className="min-h-[38px] px-3 rounded-[8px] bg-danger-surface border border-red-200 hover:bg-red-100 text-danger-text font-caption text-caption font-body-bold flex items-center gap-1.5 transition-colors"
+                >
+                  <Icon name="delete_forever" className="text-[17px]" />
+                  Hapus Permanen Order
                 </button>
               )}
             </div>
@@ -2177,6 +2191,24 @@ export function OrderDetailView({
             </div>
           </div>
         </Modal>
+      )}
+
+      {showDeletePermanentModal && (
+        <DeletePermanentOrderModal
+          order={{
+            id: order.id,
+            order_number: order.orderNumber,
+            license_plate: order.licensePlate,
+            vehicle_model: order.vehicleModel,
+            service_package: order.servicePackage,
+            status: order.status,
+          }}
+          onClose={() => setShowDeletePermanentModal(false)}
+          onSuccess={() => {
+            router.replace("/pos/orders");
+            router.refresh();
+          }}
+        />
       )}
 
       {cameraOpen ? (

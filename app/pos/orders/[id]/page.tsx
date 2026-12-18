@@ -52,6 +52,7 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
   const canEditDetails = can(session.role, "order.edit_details", session.permissions);
   const canEditItems = can(session.role, "order.edit_items", session.permissions);
   const canFixPaymentMethod = can(session.role, "cash.fix_payment_method", session.permissions);
+  const canDeletePermanent = can(session.role, "order.delete_permanent", session.permissions);
 
   const [
     itemsRes,
@@ -268,6 +269,7 @@ export default async function OrderDetailPage({ params }: { params: Params }) {
         canEditDetails={canEditDetails}
         canEditItems={canEditItems}
         canFixPaymentMethod={canFixPaymentMethod}
+        canDeletePermanent={canDeletePermanent}
         catalogServices={(servicesRes.data ?? []) as PosService[]}
         teamCandidates={(candidateRes.data ?? []).map((row) => ({
           id: row.id as string,

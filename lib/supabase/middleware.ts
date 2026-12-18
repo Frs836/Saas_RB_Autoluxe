@@ -49,7 +49,10 @@ export async function updateSession(request: NextRequest) {
 
   const path = request.nextUrl.pathname;
   const isAuthPage = AUTH_PAGES.some((route) => path.startsWith(route));
-  const isAuthRoute = path.startsWith("/auth") || path.startsWith("/api/auth");
+  const isAuthRoute =
+    path.startsWith("/auth") ||
+    path.startsWith("/api/auth") ||
+    path.startsWith("/api/telemetry/error");
   const isPublicPage = PUBLIC_PAGES.some((route) => path.startsWith(route));
 
   if (!user && !isAuthPage && !isAuthRoute && !isPublicPage) {

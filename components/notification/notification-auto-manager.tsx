@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/ui/icon";
@@ -69,12 +70,200 @@ function playChime() {
   }
 }
 
+function playAlarmBurst() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof window.AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    const now = ctx.currentTime;
+    [0, 0.28, 0.56].forEach((offset, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(idx % 2 === 0 ? 880 : 1046.5, now + offset);
+      gain.gain.setValueAtTime(0.28, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.22);
+    });
+    if ("vibrate" in navigator) {
+      navigator.vibrate([400, 150, 400, 150, 400]);
+    }
+  } catch {
+    // Abaikan jika browser membatasi audio sebelum interaksi user
+  }
+}
+
+type ActiveAlarm = {
+  key: "ALARM_OPEN" | "ALARM_ABSEN" | "ALARM_CLOSE";
+  title: string;
+  body: string;
+  actionHref?: string;
+  actionLabel?: string;
+};
+
+function hhmmToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function getWibClock(): { dateIso: string; minutes: number; hhmm: string } {
+  const now = new Date();
+  const wib = new Date(now.getTime() + 7 * 60 * 60000);
+  const iso = wib.toISOString();
+  const hhmm = iso.slice(11, 16);
+  return {
+    dateIso: iso.slice(0, 10),
+    hhmm,
+    minutes: hhmmToMinutes(hhmm),
+  };
+}
+
 export function NotificationAutoManager() {
   const toast = useToast();
   const [pushState, setPushState] = useState<PushState>("loading");
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [isSubscribing, setIsSubscribing] = useState(false);
+  const [activeAlarm, setActiveAlarm] = useState<ActiveAlarm | null>(null);
   const profileIdRef = useRef<string | null>(null);
+  const alarmContextRef = useRef<{
+    branchName: string;
+    operatingOpenTime: string;
+    operatingCloseTime: string;
+    personalOpenTime: string;
+    todayCheckedIn: boolean;
+  } | null>(null);
+
+  // 2B. Alarm real-time (10 menit sebelum buka, tutup, & jam absen pribadi)
+  useEffect(() => {
+    let active = true;
+    async function loadAlarmContext() {
+      try {
+        const res = await fetch("/api/alarm-context", { cache: "no-store" });
+        const json = await res.json();
+        if (active && json?.authenticated) {
+          alarmContextRef.current = {
+            branchName: json.branchName,
+            operatingOpenTime: json.operatingOpenTime,
+            operatingCloseTime: json.operatingCloseTime,
+            personalOpenTime: json.personalOpenTime,
+            todayCheckedIn: Boolean(json.todayCheckedIn),
+          };
+        }
+      } catch {
+        // non-critical
+      }
+    }
+
+    function evaluateAlarms() {
+      const ctx = alarmContextRef.current;
+      if (!ctx) return;
+      const { dateIso, minutes } = getWibClock();
+      const isDismissed = (key: string) => {
+        try {
+          return localStorage.getItem(`rba_alarm_ack_${dateIso}_${key}`) === "1";
+        } catch {
+          return false;
+        }
+      };
+
+      const openMin = hhmmToMinutes(ctx.operatingOpenTime);
+      const closeMin = hhmmToMinutes(ctx.operatingCloseTime);
+      const personalMin = hhmmToMinutes(ctx.personalOpenTime);
+
+      // Prioritas 1: Alarm 10 menit sebelum jam absen pribadi (jika belum absen)
+      if (
+        !ctx.todayCheckedIn &&
+        minutes >= personalMin - 10 &&
+        minutes < personalMin &&
+        !isDismissed("ALARM_ABSEN")
+      ) {
+        setActiveAlarm({
+          key: "ALARM_ABSEN",
+          title: `ALARM ABSENSI: 10 Menit Lagi (${ctx.personalOpenTime} WIB)`,
+          body: `Segera lakukan absen masuk di ${ctx.branchName} sebelum melewati jam masuk ${ctx.personalOpenTime} WIB agar tidak tercatat terlambat.`,
+          actionHref: "/absensi",
+          actionLabel: "Buka Halaman Absen",
+        });
+        return;
+      }
+
+      // Prioritas 2: Alarm 10 menit menuju jam buka carwash
+      if (
+        minutes >= openMin - 10 &&
+        minutes < openMin &&
+        !isDismissed("ALARM_OPEN")
+      ) {
+        setActiveAlarm({
+          key: "ALARM_OPEN",
+          title: `ALARM BUKA CARWASH: 10 Menit Menuju ${ctx.operatingOpenTime} WIB`,
+          body: `Workshop ${ctx.branchName} akan buka pukul ${ctx.operatingOpenTime} WIB. Pastikan area siap melayani pelanggan.`,
+          actionHref: "/pos",
+          actionLabel: "Buka POS",
+        });
+        return;
+      }
+
+      // Prioritas 3: Alarm 10 menit menuju jam tutup carwash
+      if (
+        minutes >= closeMin - 10 &&
+        minutes < closeMin &&
+        !isDismissed("ALARM_CLOSE")
+      ) {
+        setActiveAlarm({
+          key: "ALARM_CLOSE",
+          title: `ALARM TUTUP CARWASH: 10 Menit Menuju ${ctx.operatingCloseTime} WIB`,
+          body: `Workshop ${ctx.branchName} akan tutup pukul ${ctx.operatingCloseTime} WIB. Segera selesaikan unit, rapikan alat, dan siapkan tutup kasir.`,
+          actionHref: "/pos",
+          actionLabel: "Cek Kasir & Order",
+        });
+      }
+    }
+
+    void loadAlarmContext().then(() => evaluateAlarms());
+    const refreshCtxTimer = setInterval(() => void loadAlarmContext(), 180_000);
+    const checkTimer = setInterval(evaluateAlarms, 15_000);
+
+    return () => {
+      active = false;
+      clearInterval(refreshCtxTimer);
+      clearInterval(checkTimer);
+    };
+  }, []);
+
+  // Bunyikan alarm berulang setiap 2.5 detik selama overlay alarm aktif
+  useEffect(() => {
+    if (!activeAlarm) return;
+    playAlarmBurst();
+    if (isCapacitorNative()) {
+      void showNativeLocalNotification(
+        activeAlarm.title,
+        activeAlarm.body,
+        activeAlarm.actionHref || "/dashboard",
+      );
+    }
+    const sirenInterval = setInterval(playAlarmBurst, 2500);
+    return () => clearInterval(sirenInterval);
+  }, [activeAlarm]);
+
+  const dismissAlarm = () => {
+    if (activeAlarm) {
+      const { dateIso } = getWibClock();
+      try {
+        localStorage.setItem(`rba_alarm_ack_${dateIso}_${activeAlarm.key}`, "1");
+      } catch {
+        // ignore
+      }
+    }
+    setActiveAlarm(null);
+  };
 
   // 1. Sinkronisasi Push Subscription (APK Native + Web PWA)
   const syncPushSubscription = useCallback(async () => {
@@ -322,47 +511,88 @@ export function NotificationAutoManager() {
     };
   }, [syncPushSubscription, toast]);
 
+  const alarmOverlay = activeAlarm ? (
+    <div className="fixed inset-0 z-[100] bg-red-950/90 backdrop-blur-md flex items-center justify-center p-5">
+      <div className="w-full max-w-md rounded-2xl bg-white border-4 border-red-500 shadow-2xl p-6 flex flex-col items-center text-center gap-4">
+        <div className="w-16 h-16 rounded-full bg-red-100 text-red-600 flex items-center justify-center animate-bounce">
+          <Icon name="alarm_on" className="text-[38px]" />
+        </div>
+        <span className="px-3 py-1 rounded-full bg-red-600 text-white text-[11px] font-black uppercase tracking-wider">
+          ALARM OPERASIONAL
+        </span>
+        <h2 className="font-headline-2 text-headline-2 text-slate-900">
+          {activeAlarm.title}
+        </h2>
+        <p className="font-body text-body text-slate-600 leading-relaxed">
+          {activeAlarm.body}
+        </p>
+        <div className="w-full flex flex-col gap-2 pt-2">
+          {activeAlarm.actionHref ? (
+            <Link
+              href={activeAlarm.actionHref}
+              onClick={dismissAlarm}
+              className="w-full h-12 rounded-[10px] primary-gradient text-white font-body-bold text-body-bold flex items-center justify-center gap-2 shadow-md"
+            >
+              <Icon name="open_in_new" className="text-[18px]" />
+              {activeAlarm.actionLabel || "Buka Sekarang"}
+            </Link>
+          ) : null}
+          <button
+            type="button"
+            onClick={dismissAlarm}
+            className="w-full h-11 rounded-[10px] bg-red-50 border border-red-200 text-red-700 font-body-bold text-body-bold hover:bg-red-100 transition-colors"
+          >
+            Matikan Alarm
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   // Jika permission masih default (prompt), tampilkan banner ajakan aktivasi
   if (pushState === "prompt" && !bannerDismissed) {
     return (
-      <div className="w-full bg-gradient-to-r from-brand-900/90 via-slate-900 to-indigo-950 border-b border-brand-500/30 text-white px-4 py-3 shadow-md transition-all">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full bg-brand-500/20 border border-brand-400/40 flex items-center justify-center shrink-0">
-              <Icon name="notifications_active" className="text-[20px] text-brand-400 animate-pulse" />
+      <>
+        {alarmOverlay}
+        <div className="w-full bg-gradient-to-r from-brand-900/90 via-slate-900 to-indigo-950 border-b border-brand-500/30 text-white px-4 py-3 shadow-md transition-all">
+          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-full bg-brand-500/20 border border-brand-400/40 flex items-center justify-center shrink-0">
+                <Icon name="notifications_active" className="text-[20px] text-brand-400 animate-pulse" />
+              </div>
+              <div>
+                <p className="font-body-bold text-caption sm:text-body text-white font-semibold">
+                  Aktifkan Notifikasi PWA &amp; APK
+                </p>
+                <p className="font-caption text-[11px] sm:text-caption text-slate-300">
+                  Dapatkan notifikasi instan jam tutup workshop, deadline order (sisa 1 hari), dan jadwal perawatan.
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="font-body-bold text-caption sm:text-body text-white font-semibold">
-                Aktifkan Notifikasi PWA &amp; APK
-              </p>
-              <p className="font-caption text-[11px] sm:text-caption text-slate-300">
-                Dapatkan notifikasi instan jam tutup workshop, deadline order (sisa 1 hari), dan jadwal perawatan.
-              </p>
-            </div>
-          </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-            <button
-              type="button"
-              onClick={() => setBannerDismissed(true)}
-              className="px-3 py-1.5 rounded-[6px] text-xs font-medium text-slate-400 hover:text-white transition-colors"
-            >
-              Nanti
-            </button>
-            <button
-              type="button"
-              disabled={isSubscribing}
-              onClick={handleEnableNotification}
-              className="px-3.5 py-1.5 rounded-[8px] bg-gradient-to-r from-brand-500 to-indigo-600 hover:from-brand-600 hover:to-indigo-700 text-white text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <Icon name="check_circle" className="text-[16px]" />
-              <span>{isSubscribing ? "Mengaktifkan..." : "Aktifkan Sekarang"}</span>
-            </button>
+            <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+              <button
+                type="button"
+                onClick={() => setBannerDismissed(true)}
+                className="px-3 py-1.5 rounded-[6px] text-xs font-medium text-slate-400 hover:text-white transition-colors"
+              >
+                Nanti
+              </button>
+              <button
+                type="button"
+                disabled={isSubscribing}
+                onClick={handleEnableNotification}
+                className="px-3.5 py-1.5 rounded-[8px] bg-gradient-to-r from-brand-500 to-indigo-600 hover:from-brand-600 hover:to-indigo-700 text-white text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Icon name="check_circle" className="text-[16px]" />
+                <span>{isSubscribing ? "Mengaktifkan..." : "Aktifkan Sekarang"}</span>
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      </>
     );
   }
 
-  return null;
+  return alarmOverlay;
 }

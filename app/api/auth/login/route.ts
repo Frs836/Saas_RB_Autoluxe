@@ -1,8 +1,16 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/lib/supabase/database.types";
+import { adminClient } from "@/lib/supabase/admin";
+import { logAuthAttempt, reportSystemError } from "@/lib/system-alerts";
 
 export async function POST(request: NextRequest) {
+  const ip =
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    request.headers.get("x-real-ip") ||
+    "unknown";
+  const userAgent = request.headers.get("user-agent") || "";
+
   try {
     const body = (await request.json().catch(() => null)) as {
       email?: string;
@@ -13,6 +21,13 @@ export async function POST(request: NextRequest) {
     const password = body?.password ?? "";
 
     if (!email || !password) {
+      await logAuthAttempt({
+        success: false,
+        email: email || "(kosong)",
+        reason: "Email atau password kosong",
+        ip,
+        userAgent,
+      });
       return NextResponse.json(
         { error: "Email dan password wajib diisi." },
         { status: 400, headers: { "Cache-Control": "no-store" } },
@@ -46,15 +61,39 @@ export async function POST(request: NextRequest) {
     });
 
     if (error || !data.session) {
-      const msg =
-        error?.message?.toLowerCase().includes("invalid login")
-          ? "Email atau kata sandi salah."
-          : error?.message || "Gagal masuk ke akun.";
+      const rawReason = error?.message || "Gagal masuk ke akun";
+      const msg = rawReason.toLowerCase().includes("invalid login")
+        ? "Email atau kata sandi salah."
+        : rawReason;
+
+      await logAuthAttempt({
+        success: false,
+        email,
+        reason: rawReason,
+        ip,
+        userAgent,
+      });
+
       return NextResponse.json(
         { error: msg },
         { status: 401, headers: { "Cache-Control": "no-store" } },
       );
     }
+
+    const admin = adminClient();
+    const { data: prof } = await admin
+      .from("profiles")
+      .select("id")
+      .eq("auth_id", data.user.id)
+      .maybeSingle();
+
+    await logAuthAttempt({
+      success: true,
+      email,
+      profileId: prof?.id ?? null,
+      ip,
+      userAgent,
+    });
 
     const response = NextResponse.json(
       { ok: true },
@@ -71,8 +110,15 @@ export async function POST(request: NextRequest) {
 
     return response;
   } catch (err) {
+    const errMsg = err instanceof Error ? err.message : "Terjadi kesalahan server.";
+    await reportSystemError({
+      source: "api/auth/login",
+      message: errMsg,
+      stack: err instanceof Error ? err.stack : null,
+      path: "/api/auth/login",
+    });
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Terjadi kesalahan server." },
+      { error: errMsg },
       { status: 500, headers: { "Cache-Control": "no-store" } },
     );
   }

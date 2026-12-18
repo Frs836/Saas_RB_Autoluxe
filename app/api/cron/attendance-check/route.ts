@@ -41,6 +41,22 @@ export async function GET(req: NextRequest) {
     const [nowH, nowM] = currentHHMM.split(":").map(Number);
     const nowMinutes = nowH * 60 + nowM;
 
+    const minutesBeforeOpen = openMinutes - nowMinutes;
+    if (minutesBeforeOpen >= 9 && minutesBeforeOpen <= 11) {
+      const allIds = await getNotifTargets(branch.id, [
+        "karyawan", "kepala_karyawan", "admin_kasir", "manager", "owner", "finance", "maintainer",
+      ]);
+      if (allIds.length > 0) {
+        await sendPushToProfiles({
+          profileIds: allIds,
+          title: "Alarm 10 Menit Menuju Jam Buka & Absen",
+          body: `Workshop ${branch.branch_name} buka pukul ${openTime} WIB. Segera bersiap dan lakukan absensi masuk.`,
+          url: "/absensi",
+        });
+        notifsSent += allIds.length;
+      }
+    }
+
     const minutesAfterOpen = nowMinutes - openMinutes;
     if (minutesAfterOpen >= 0 && minutesAfterOpen <= 30) {
       // Find staff who have not checked in today
@@ -88,20 +104,20 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Check: 5 minutes before close time → closing reminder
+    // Check: 10 minutes before close time → closing alarm
     const [closeH, closeM] = closeTime.split(":").map(Number);
     const closeMinutes = closeH * 60 + closeM;
     const minutesBeforeClose = closeMinutes - nowMinutes;
 
-    if (minutesBeforeClose >= 4 && minutesBeforeClose <= 6) {
+    if (minutesBeforeClose >= 9 && minutesBeforeClose <= 11) {
       const activeIds = await getNotifTargets(branch.id, [
         "karyawan", "kepala_karyawan", "admin_kasir", "manager", "owner", "finance", "maintainer",
       ]);
       if (activeIds.length > 0) {
         await sendPushToProfiles({
           profileIds: activeIds,
-          title: "5 Menit Sebelum Jam Pulang",
-          body: `Jam pulang ${closeTime} WIB hampir tiba. Selesaikan pekerjaan dan persiapkan serah terima shift.`,
+          title: "Alarm 10 Menit Menuju Jam Tutup",
+          body: `Workshop ${branch.branch_name} tutup pukul ${closeTime} WIB. Selesaikan order, cek kebersihan, & siapkan tutup kasir.`,
           url: "/dashboard",
         });
         notifsSent += activeIds.length;

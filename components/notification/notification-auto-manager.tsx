@@ -149,6 +149,9 @@ export function NotificationAutoManager() {
       absenOffsetMinutes: number;
       durationSeconds: number;
       soundUrl: string | null;
+      openSoundUrl: string | null;
+      closeSoundUrl: string | null;
+      absenSoundUrl: string | null;
     };
   } | null>(null);
 
@@ -175,6 +178,18 @@ export function NotificationAutoManager() {
               absenOffsetMinutes: Number(json.alarmConfig?.absenOffsetMinutes ?? 10),
               durationSeconds: Number(json.alarmConfig?.durationSeconds ?? 60),
               soundUrl: (json.alarmConfig?.soundUrl as string | null) ?? null,
+              openSoundUrl:
+                (json.alarmConfig?.openSoundUrl as string | null) ??
+                (json.alarmConfig?.soundUrl as string | null) ??
+                null,
+              closeSoundUrl:
+                (json.alarmConfig?.closeSoundUrl as string | null) ??
+                (json.alarmConfig?.soundUrl as string | null) ??
+                null,
+              absenSoundUrl:
+                (json.alarmConfig?.absenSoundUrl as string | null) ??
+                (json.alarmConfig?.soundUrl as string | null) ??
+                null,
             },
           };
         }
@@ -267,7 +282,12 @@ export function NotificationAutoManager() {
   useEffect(() => {
     if (!activeAlarm) return;
     const cfg = alarmContextRef.current?.alarmConfig;
-    const soundUrl = cfg?.soundUrl;
+    const soundUrl =
+      activeAlarm.key === "ALARM_OPEN"
+        ? (cfg?.openSoundUrl ?? cfg?.soundUrl)
+        : activeAlarm.key === "ALARM_CLOSE"
+          ? (cfg?.closeSoundUrl ?? cfg?.soundUrl)
+          : (cfg?.absenSoundUrl ?? cfg?.soundUrl);
     const durationMs = (cfg?.durationSeconds ?? 60) * 1000;
 
     if (isCapacitorNative()) {

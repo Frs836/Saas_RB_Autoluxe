@@ -18,8 +18,13 @@ export type BranchAlarmConfig = {
   alarmAbsenOffsetMinutes: number;
   alarmDurationSeconds: number;
   alarmSoundUrl: string | null;
+  alarmOpenSoundUrl: string | null;
+  alarmCloseSoundUrl: string | null;
+  alarmAbsenSoundUrl: string | null;
   tvDisplayToken: string | null;
 };
+
+type AlarmSoundKey = "open" | "close" | "absen";
 
 export function AlarmSettingsClient({
   branches,
@@ -37,15 +42,29 @@ export function AlarmSettingsClient({
   const [absenEnabled, setAbsenEnabled] = useState(selected?.alarmAbsenEnabled ?? true);
   const [absenOffset, setAbsenOffset] = useState(selected?.alarmAbsenOffsetMinutes ?? 10);
   const [durationSec, setDurationSec] = useState(selected?.alarmDurationSeconds ?? 60);
-  const [soundUrl, setSoundUrl] = useState(selected?.alarmSoundUrl ?? "");
+  const [openSoundUrl, setOpenSoundUrl] = useState(
+    selected?.alarmOpenSoundUrl ?? selected?.alarmSoundUrl ?? "",
+  );
+  const [closeSoundUrl, setCloseSoundUrl] = useState(
+    selected?.alarmCloseSoundUrl ?? selected?.alarmSoundUrl ?? "",
+  );
+  const [absenSoundUrl, setAbsenSoundUrl] = useState(
+    selected?.alarmAbsenSoundUrl ?? selected?.alarmSoundUrl ?? "",
+  );
 
-  const [uploading, setUploading] = useState(false);
+  const [uploadingKey, setUploadingKey] = useState<AlarmSoundKey | null>(null);
   const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
+  const [testingKey, setTestingKey] = useState<AlarmSoundKey | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [copiedTv, setCopiedTv] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  function setSoundByKey(key: AlarmSoundKey, url: string) {
+    if (key === "open") setOpenSoundUrl(url);
+    else if (key === "close") setCloseSoundUrl(url);
+    else setAbsenSoundUrl(url);
+  }
 
   function selectBranch(id: string) {
     setSelectedBranchId(id);
@@ -58,19 +77,21 @@ export function AlarmSettingsClient({
     setAbsenEnabled(b.alarmAbsenEnabled);
     setAbsenOffset(b.alarmAbsenOffsetMinutes);
     setDurationSec(b.alarmDurationSeconds);
-    setSoundUrl(b.alarmSoundUrl ?? "");
+    setOpenSoundUrl(b.alarmOpenSoundUrl ?? b.alarmSoundUrl ?? "");
+    setCloseSoundUrl(b.alarmCloseSoundUrl ?? b.alarmSoundUrl ?? "");
+    setAbsenSoundUrl(b.alarmAbsenSoundUrl ?? b.alarmSoundUrl ?? "");
     setError(null);
     setInfo(null);
   }
 
-  async function handleUploadMp3(file: File) {
+  async function handleUploadMp3(key: AlarmSoundKey, file: File) {
     if (!selected) return;
-    setUploading(true);
+    setUploadingKey(key);
     setError(null);
     setInfo(null);
     try {
       const ext = file.name.split(".").pop()?.toLowerCase() || "mp3";
-      const path = `${selected.id}/alarm_${Date.now()}.${ext}`;
+      const path = `${selected.id}/alarm_${key}_${Date.now()}.${ext}`;
       const supabase = createClient();
       const { error: upErr } = await supabase.storage
         .from("alarm-sounds")
@@ -78,35 +99,39 @@ export function AlarmSettingsClient({
       if (upErr) throw new Error(upErr.message);
 
       const { data: pub } = supabase.storage.from("alarm-sounds").getPublicUrl(path);
-      setSoundUrl(pub.publicUrl);
+      setSoundByKey(key, pub.publicUrl);
       setInfo("File audio berhasil diunggah. Klik 'Simpan Pengaturan Alarm' untuk menerapkan.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal mengunggah audio alarm.");
     } finally {
-      setUploading(false);
+      setUploadingKey(null);
     }
   }
 
-  function handlePreviewAudio() {
-    if (testing) {
+  function handlePreviewAudio(key: AlarmSoundKey, url: string) {
+    if (testingKey === key) {
       audioRef.current?.pause();
       if (audioRef.current) audioRef.current.currentTime = 0;
-      setTesting(false);
+      setTestingKey(null);
       return;
     }
-    if (soundUrl.trim()) {
-      const audio = new Audio(soundUrl.trim());
+    audioRef.current?.pause();
+    if (audioRef.current) audioRef.current.currentTime = 0;
+
+    if (url.trim()) {
+      const audio = new Audio(url.trim());
       audioRef.current = audio;
-      setTesting(true);
-      audio.onended = () => setTesting(false);
+      setTestingKey(key);
+      audio.onended = () => setTestingKey(null);
       audio.onerror = () => {
-        setTesting(false);
+        setTestingKey(null);
         setError("Gagal memutar file audio MP3. Pastikan URL valid.");
       };
       void audio.play().catch(() => {
-        setTesting(false);
+        setTestingKey(null);
       });
     } else {
+      setTestingKey(null);
       setInfo("Belum ada MP3 custom — sistem akan memakai nada sirine bawaan.");
     }
   }
@@ -126,7 +151,11 @@ export function AlarmSettingsClient({
       p_alarm_absen_enabled: absenEnabled,
       p_alarm_absen_offset_minutes: Math.max(1, Number(absenOffset) || 10),
       p_alarm_duration_seconds: Math.max(0, Number(durationSec) || 0),
-      p_alarm_sound_url: soundUrl.trim() || null,
+      p_alarm_sound_url:
+        openSoundUrl.trim() || closeSoundUrl.trim() || absenSoundUrl.trim() || null,
+      p_alarm_open_sound_url: openSoundUrl.trim() || null,
+      p_alarm_close_sound_url: closeSoundUrl.trim() || null,
+      p_alarm_absen_sound_url: absenSoundUrl.trim() || null,
     });
     setSaving(false);
     if (rpcErr) {
@@ -294,49 +323,82 @@ export function AlarmSettingsClient({
           </select>
         </label>
 
-        <div className="flex flex-col gap-2 pt-1">
+        <div className="flex flex-col gap-3 pt-1">
           <span className="font-caption text-caption text-text-secondary font-semibold">
-            File Audio MP3 Alarm Custom (Opsional)
+            File Audio Sirine MP3 per Kategori Alarm (Opsional)
           </span>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="h-10 px-4 rounded-[8px] bg-brand-50 border border-brand-200 text-brand-700 font-body-bold text-[12px] flex items-center gap-1.5 cursor-pointer hover:bg-brand-100">
-              <Icon name="upload_file" className="text-[18px]" />
-              {uploading ? "Mengunggah..." : "Unggah File MP3 / WAV"}
-              <input
-                type="file"
-                accept="audio/mpeg,audio/mp3,audio/wav,audio/ogg,.mp3,.wav,.ogg"
-                className="sr-only"
-                disabled={uploading}
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = "";
-                  if (f) void handleUploadMp3(f);
-                }}
-              />
-            </label>
-
-            <button
-              type="button"
-              onClick={handlePreviewAudio}
-              className="h-10 px-4 rounded-[8px] border border-border-strong bg-surface text-text-primary font-body-bold text-[12px] flex items-center gap-1.5"
-            >
-              <Icon name={testing ? "stop" : "play_arrow"} className="text-[18px]" />
-              {testing ? "Hentikan Tes" : "Tes Bunyi Alarm"}
-            </button>
-
-            {soundUrl && (
-              <button
-                type="button"
-                onClick={() => setSoundUrl("")}
-                className="h-10 px-3 rounded-[8px] border border-red-200 bg-red-50 text-red-700 text-[12px] font-semibold"
+          {(
+            [
+              {
+                key: "open" as const,
+                label: "1. Sirine Alarm Buka Carwash (In Time)",
+                url: openSoundUrl,
+              },
+              {
+                key: "close" as const,
+                label: "2. Sirine Alarm Tutup Carwash (Out Time)",
+                url: closeSoundUrl,
+              },
+              {
+                key: "absen" as const,
+                label: "3. Sirine Alarm Disiplin Absen Masuk",
+                url: absenSoundUrl,
+              },
+            ] as const
+          ).map((item) => {
+            const isUploading = uploadingKey === item.key;
+            const isTesting = testingKey === item.key;
+            return (
+              <div
+                key={item.key}
+                className="p-3 rounded-[8px] border border-border bg-surface-container-low flex flex-col gap-2"
               >
-                Pakai Nada Bawaan
-              </button>
-            )}
-          </div>
-          <p className="text-[11px] text-text-muted break-all">
-            Audio aktif: <b>{soundUrl ? soundUrl : "Sirine Bawaan Sistem (Web Audio)"}</b>
-          </p>
+                <span className="font-body-bold text-[13px] text-text-primary">
+                  {item.label}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="h-9 px-3 rounded-[8px] bg-brand-50 border border-brand-200 text-brand-700 font-body-bold text-[12px] flex items-center gap-1.5 cursor-pointer hover:bg-brand-100">
+                    <Icon name="upload_file" className="text-[16px]" />
+                    {isUploading ? "Mengunggah..." : "Unggah MP3 / WAV"}
+                    <input
+                      type="file"
+                      accept="audio/mpeg,audio/mp3,audio/wav,audio/ogg,.mp3,.wav,.ogg"
+                      className="sr-only"
+                      disabled={isUploading}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (f) void handleUploadMp3(item.key, f);
+                      }}
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => handlePreviewAudio(item.key, item.url)}
+                    className="h-9 px-3 rounded-[8px] border border-border-strong bg-surface text-text-primary font-body-bold text-[12px] flex items-center gap-1.5"
+                  >
+                    <Icon name={isTesting ? "stop" : "play_arrow"} className="text-[16px]" />
+                    {isTesting ? "Hentikan" : "Tes Bunyi"}
+                  </button>
+
+                  {item.url && (
+                    <button
+                      type="button"
+                      onClick={() => setSoundByKey(item.key, "")}
+                      className="h-9 px-3 rounded-[8px] border border-red-200 bg-red-50 text-red-700 text-[12px] font-semibold"
+                    >
+                      Pakai Nada Bawaan
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-text-muted break-all">
+                  Audio aktif:{" "}
+                  <b>{item.url ? item.url : "Sirine Bawaan Sistem (Web Audio)"}</b>
+                </p>
+              </div>
+            );
+          })}
         </div>
 
         <button

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { DesktopSidebar } from "@/components/dashboard/desktop-sidebar";
 import { PermissionsProvider } from "@/components/rbac/permissions-context";
 import type { Permission } from "@/lib/rbac";
@@ -26,6 +27,7 @@ export function AppShellClient({
   profileId,
   children,
 }: AppShellClientProps) {
+  const pathname = usePathname();
   // collapsed = true → sidebar 72px, false → 240px
   const [collapsed, setCollapsed] = useState(true);
 
@@ -42,6 +44,14 @@ export function AppShellClient({
     window.addEventListener("rba-sidebar-toggle", handleToggle);
     return () => window.removeEventListener("rba-sidebar-toggle", handleToggle);
   }, []);
+
+  if (pathname?.startsWith("/tv")) {
+    return (
+      <PermissionsProvider permissions={permissions}>
+        {children}
+      </PermissionsProvider>
+    );
+  }
 
   return (
     <PermissionsProvider permissions={permissions}>

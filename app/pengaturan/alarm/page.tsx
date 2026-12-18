@@ -18,7 +18,7 @@ export default async function AlarmSettingsPage() {
   let q = (supabase as any)
     .from("branches")
     .select(
-      "id, branch_name, operating_open_time, operating_close_time, alarm_open_enabled, alarm_open_offset_minutes, alarm_close_enabled, alarm_close_offset_minutes, alarm_absen_enabled, alarm_absen_offset_minutes, alarm_duration_seconds, alarm_sound_url, tv_display_token",
+      "id, branch_name, operating_open_time, operating_close_time, alarm_open_enabled, alarm_open_offset_minutes, alarm_close_enabled, alarm_close_offset_minutes, alarm_absen_enabled, alarm_absen_offset_minutes, alarm_duration_seconds, alarm_sound_url, alarm_open_sound_url, alarm_close_sound_url, alarm_absen_sound_url, tv_display_token",
     )
     .eq("is_active", true)
     .order("branch_name");
@@ -42,6 +42,9 @@ export default async function AlarmSettingsPage() {
     alarmAbsenOffsetMinutes: Number(b.alarm_absen_offset_minutes ?? 10),
     alarmDurationSeconds: Number(b.alarm_duration_seconds ?? 60),
     alarmSoundUrl: (b.alarm_sound_url as string | null) ?? null,
+    alarmOpenSoundUrl: (b.alarm_open_sound_url as string | null) ?? (b.alarm_sound_url as string | null) ?? null,
+    alarmCloseSoundUrl: (b.alarm_close_sound_url as string | null) ?? (b.alarm_sound_url as string | null) ?? null,
+    alarmAbsenSoundUrl: (b.alarm_absen_sound_url as string | null) ?? (b.alarm_sound_url as string | null) ?? null,
     tvDisplayToken: (b.tv_display_token as string | null) ?? null,
   }));
 

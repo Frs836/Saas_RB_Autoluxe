@@ -25,7 +25,7 @@ export async function GET() {
       ? (supabase as any)
           .from("branches")
           .select(
-            "branch_name, operating_open_time, operating_close_time, office_open_time, office_close_time, alarm_open_enabled, alarm_open_offset_minutes, alarm_close_enabled, alarm_close_offset_minutes, alarm_absen_enabled, alarm_absen_offset_minutes, alarm_duration_seconds, alarm_sound_url",
+            "branch_name, operating_open_time, operating_close_time, office_open_time, office_close_time, alarm_open_enabled, alarm_open_offset_minutes, alarm_close_enabled, alarm_close_offset_minutes, alarm_absen_enabled, alarm_absen_offset_minutes, alarm_duration_seconds, alarm_sound_url, alarm_open_sound_url, alarm_close_sound_url, alarm_absen_sound_url",
           )
           .eq("id", branchId)
           .maybeSingle()
@@ -82,6 +82,18 @@ export async function GET() {
         absenOffsetMinutes: Number(branch?.alarm_absen_offset_minutes ?? 10),
         durationSeconds: Number(branch?.alarm_duration_seconds ?? 60),
         soundUrl: (branch?.alarm_sound_url as string | null) ?? null,
+        openSoundUrl:
+          (branch?.alarm_open_sound_url as string | null) ??
+          (branch?.alarm_sound_url as string | null) ??
+          null,
+        closeSoundUrl:
+          (branch?.alarm_close_sound_url as string | null) ??
+          (branch?.alarm_sound_url as string | null) ??
+          null,
+        absenSoundUrl:
+          (branch?.alarm_absen_sound_url as string | null) ??
+          (branch?.alarm_sound_url as string | null) ??
+          null,
       },
     },
     { status: 200, headers: { "Cache-Control": "no-store" } },

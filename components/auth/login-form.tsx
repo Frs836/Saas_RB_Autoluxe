@@ -42,8 +42,8 @@ export function LoginForm() {
           password,
         }),
       });
-      const json = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
         setLoading(false);
         setError(json.error || "Email atau kata sandi salah.");
         return;

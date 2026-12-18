@@ -29,15 +29,39 @@
         </activity>
 
         <receiver
-            android:name=".RbaQuickWidgetProvider"
+            android:name=".RbaPosWidgetProvider"
             android:exported="true"
-            android:label="RB AUTOLUXE Quick Access">
+            android:label="RB AUTOLUXE — POS Kasir">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/rba_quick_widget_info" />
+                android:resource="@xml/rba_pos_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".RbaOmsetWidgetProvider"
+            android:exported="true"
+            android:label="RB AUTOLUXE — Statistik Omset">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/rba_omset_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".RbaQueueWidgetProvider"
+            android:exported="true"
+            android:label="RB AUTOLUXE — Antrian Order">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/rba_queue_widget_info" />
         </receiver>
 
         <provider

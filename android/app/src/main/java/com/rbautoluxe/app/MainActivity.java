@@ -17,6 +17,7 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     private WebView printWebViewRef;
+    private String pendingRoute = null;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -68,17 +69,41 @@ public class MainActivity extends BridgeActivity {
     private void handleWidgetRouteIntent(Intent intent) {
         if (intent == null) return;
         String route = intent.getStringExtra("extra_route");
-        if (route != null && route.startsWith("/") && this.bridge != null && this.bridge.getWebView() != null) {
-            final String safeRoute = route.replace("'", "");
-            this.bridge.getWebView().postDelayed(() -> {
-                if (this.bridge != null && this.bridge.getWebView() != null) {
-                    this.bridge.getWebView().evaluateJavascript(
-                        "if(window.location.pathname !== '" + safeRoute + "'){window.location.assign('" + safeRoute + "');}",
-                        null
-                    );
-                }
-            }, 350);
+        if ((route == null || !route.startsWith("/")) && intent.getDataString() != null) {
+            String dataStr = intent.getDataString();
+            if (dataStr != null && dataStr.startsWith("https://rb-autoluxe.vercel.app/")) {
+                route = dataStr.substring("https://rb-autoluxe.vercel.app".length());
+            }
         }
+        if (route != null && route.startsWith("/")) {
+            pendingRoute = route.replace("'", "");
+            tryApplyPendingRoute(0);
+        }
+    }
+
+    private void tryApplyPendingRoute(final int attempt) {
+        if (pendingRoute == null || attempt > 25) return;
+        if (this.bridge == null || this.bridge.getWebView() == null) {
+            new android.os.Handler(android.os.Looper.getMainLooper())
+                .postDelayed(() -> tryApplyPendingRoute(attempt + 1), 300);
+            return;
+        }
+        final WebView webView = this.bridge.getWebView();
+        webView.postDelayed(() -> {
+            if (pendingRoute == null) return;
+            String currentUrl = webView.getUrl();
+            int progress = webView.getProgress();
+            if (currentUrl != null && currentUrl.startsWith("https://rb-autoluxe.vercel.app") && progress >= 85) {
+                final String target = pendingRoute;
+                pendingRoute = null;
+                webView.evaluateJavascript(
+                    "if((window.location.pathname + window.location.search) !== '" + target + "'){window.location.assign('" + target + "');}",
+                    null
+                );
+            } else {
+                tryApplyPendingRoute(attempt + 1);
+            }
+        }, 300);
     }
 
     private class AndroidPrintBridge {

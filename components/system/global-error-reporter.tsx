@@ -9,11 +9,14 @@ export function GlobalErrorReporter() {
     function sendError(source: string, message: string, stack?: string) {
       const clean = (message || "").trim();
       if (!clean) return;
-      // Abaikan error AbortError / ResizeObserver yang bukan bug fungsional
+      // Abaikan error AbortError / ResizeObserver / non-fatal React hydration recovery
       if (
         clean.includes("ResizeObserver") ||
         clean.includes("AbortError") ||
-        clean.includes("Failed to fetch dynamically imported module")
+        clean.includes("Failed to fetch dynamically imported module") ||
+        clean.includes("Minified React error #418") ||
+        clean.includes("Minified React error #423") ||
+        clean.includes("Hydration failed")
       ) {
         return;
       }

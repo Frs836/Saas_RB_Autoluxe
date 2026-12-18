@@ -204,7 +204,7 @@ export function PosConsole({
   const [orderNotes, setOrderNotes] = useState("");
 
   // Live clock & inline Buka/Tutup Kasir + Tip Standalone
-  const [liveClock, setLiveClock] = useState(() => formatTimeWib(new Date()));
+  const [liveClock, setLiveClock] = useState("--:--");
   const [openingCashInput, setOpeningCashInput] = useState("0");
   const [openingCustomTime, setOpeningCustomTime] = useState("");
   const [openingNotes, setOpeningNotes] = useState("");
@@ -219,6 +219,7 @@ export function PosConsole({
   const [standaloneTipNotes, setStandaloneTipNotes] = useState("");
 
   useEffect(() => {
+    setLiveClock(formatTimeWib(new Date()));
     const t = window.setInterval(() => {
       setLiveClock(formatTimeWib(new Date()));
     }, 30000);

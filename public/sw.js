@@ -124,16 +124,25 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = event.notification.data?.url ?? "/dashboard";
+  const rawUrl = event.notification.data?.url ?? "/dashboard";
+  const targetUrl = rawUrl.startsWith("http")
+    ? rawUrl
+    : new URL(rawUrl, self.location.origin).href;
+
   event.waitUntil(
-    clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clientList) => {
       for (const client of clientList) {
-        if (client.url.includes(self.location.origin) && "focus" in client) {
-          client.navigate(url);
-          return client.focus();
+        if (client.url.startsWith(self.location.origin) && "focus" in client) {
+          const focused = await client.focus();
+          if (focused && "navigate" in focused) {
+            return focused.navigate(targetUrl);
+          }
+          if ("navigate" in client) {
+            return client.navigate(targetUrl);
+          }
         }
       }
-      if (clients.openWindow) return clients.openWindow(url);
+      if (clients.openWindow) return clients.openWindow(targetUrl);
     })
   );
 });

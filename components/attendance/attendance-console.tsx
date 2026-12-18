@@ -822,13 +822,13 @@ export function AttendanceConsole({
               {(today?.clockIn || today?.clockOut) && (
                 <div className="flex items-center gap-3 mt-1 flex-wrap">
                   {today?.clockIn && (
-                    <span className="font-caption text-caption text-text-primary flex items-center gap-1">
+                    <span suppressHydrationWarning className="font-caption text-caption text-text-primary flex items-center gap-1">
                       <Icon name="login" className="text-[13px] text-success-text" />
                       Masuk: {new Date(today.clockIn).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB
                     </span>
                   )}
                   {today?.clockOut && (
-                    <span className="font-caption text-caption text-text-primary flex items-center gap-1">
+                    <span suppressHydrationWarning className="font-caption text-caption text-text-primary flex items-center gap-1">
                       <Icon name="logout" className="text-[13px] text-danger-text" />
                       Pulang: {new Date(today.clockOut).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB
                     </span>
@@ -1439,7 +1439,7 @@ export function AttendanceConsole({
                   className="flex items-center justify-between py-2.5"
                 >
                   <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className="font-caption text-caption text-text-primary">
+                    <span suppressHydrationWarning className="font-caption text-caption text-text-primary">
                       {new Intl.DateTimeFormat("id-ID", {
                         weekday: "long",
                         day: "numeric",

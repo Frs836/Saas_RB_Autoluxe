@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/ui/icon";
@@ -11,6 +12,7 @@ import {
   checkNativeNotificationPermission,
   requestAndRegisterNativeNotifications,
   showNativeLocalNotification,
+  registerNativeNotificationTapListeners,
 } from "@/lib/capacitor-notifications";
 
 type PushState = "unsupported" | "loading" | "denied" | "granted" | "prompt";
@@ -126,7 +128,38 @@ function getWibClock(): { dateIso: string; minutes: number; hhmm: string } {
   };
 }
 
+function resolveNotificationTargetUrl(row: {
+  category?: string | null;
+  link?: string | null;
+  metadata?: Record<string, unknown> | null;
+}): string {
+  const explicit =
+    (typeof row.link === "string" && row.link.startsWith("/") ? row.link : null) ??
+    (typeof row.metadata?.url === "string" && row.metadata.url.startsWith("/")
+      ? row.metadata.url
+      : null);
+  if (explicit) return explicit;
+
+  const orderId = typeof row.metadata?.order_id === "string" ? row.metadata.order_id : null;
+  if (orderId) return `/pos/orders/${orderId}`;
+
+  const cat = (row.category ?? "").toLowerCase();
+  if (cat.includes("chat")) return "/chat";
+  if (cat.includes("absen") || cat.includes("attendance")) return "/absensi";
+  if (cat.includes("izin") || cat.includes("leave")) return "/izin";
+  if (cat.includes("error") || cat.includes("system") || cat.includes("login")) {
+    return "/laporan/aktivitas";
+  }
+  if (cat.includes("garansi") || cat.includes("warranty") || cat.includes("maint")) {
+    return "/garansi";
+  }
+  if (cat.includes("order") || cat.includes("qc") || cat.includes("pos")) return "/pos/orders";
+  if (cat.includes("stok") || cat.includes("stock")) return "/stok";
+  return "/notifikasi";
+}
+
 export function NotificationAutoManager() {
+  const router = useRouter();
   const toast = useToast();
   const [pushState, setPushState] = useState<PushState>("loading");
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -558,14 +591,17 @@ export function NotificationAutoManager() {
               title: string;
               body: string;
               category?: string;
+              link?: string | null;
+              metadata?: Record<string, unknown> | null;
             };
 
             if (row && row.title) {
+              const targetUrl = resolveNotificationTargetUrl(row);
               playChime();
               toast.ingat(row.title, row.body);
 
               if (isCapacitorNative()) {
-                void showNativeLocalNotification(row.title, row.body, "/notifikasi");
+                void showNativeLocalNotification(row.title, row.body, targetUrl);
               } else if (
                 typeof window !== "undefined" &&
                 "Notification" in window &&
@@ -573,11 +609,17 @@ export function NotificationAutoManager() {
                 document.visibilityState !== "visible"
               ) {
                 try {
-                  new Notification(row.title, {
+                  const notif = new Notification(row.title, {
                     body: row.body,
                     icon: "/rb-logo-new.png",
                     tag: `notif-${row.id}`,
+                    data: { url: targetUrl },
                   });
+                  notif.onclick = () => {
+                    window.focus();
+                    router.push(targetUrl);
+                    notif.close();
+                  };
                 } catch {
                   // Ignore background notification restrictions
                 }
@@ -588,14 +630,19 @@ export function NotificationAutoManager() {
         .subscribe();
     };
 
+    const cleanupNativeTap = registerNativeNotificationTapListeners((url) => {
+      router.push(url);
+    });
+
     void setupRealtime();
 
     return () => {
+      cleanupNativeTap();
       if (channel) {
         channel.unsubscribe();
       }
     };
-  }, [syncPushSubscription, toast]);
+  }, [router, syncPushSubscription, toast]);
 
   const alarmOverlay = activeAlarm ? (
     <div className="fixed inset-0 z-[100] bg-red-950/90 backdrop-blur-md flex items-center justify-center p-5">

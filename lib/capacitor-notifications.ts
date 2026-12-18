@@ -107,3 +107,43 @@ export async function showNativeLocalNotification(
     console.error("[CapacitorLocalNotif] schedule failed:", err);
   }
 }
+
+export function registerNativeNotificationTapListeners(
+  onNavigate: (url: string) => void,
+): () => void {
+  if (!isCapacitorNative()) return () => {};
+
+  const handles: Array<{ remove: () => Promise<void> }> = [];
+  let active = true;
+
+  void LocalNotifications.addListener("localNotificationActionPerformed", (action) => {
+    const url = action.notification?.extra?.url;
+    if (typeof url === "string" && url.startsWith("/")) {
+      onNavigate(url);
+    }
+  })
+    .then((h) => {
+      if (active) handles.push(h);
+      else void h.remove();
+    })
+    .catch(() => {});
+
+  void PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
+    const url = action.notification?.data?.url;
+    if (typeof url === "string" && url.startsWith("/")) {
+      onNavigate(url);
+    }
+  })
+    .then((h) => {
+      if (active) handles.push(h);
+      else void h.remove();
+    })
+    .catch(() => {});
+
+  return () => {
+    active = false;
+    for (const h of handles) {
+      void h.remove().catch(() => {});
+    }
+  };
+}

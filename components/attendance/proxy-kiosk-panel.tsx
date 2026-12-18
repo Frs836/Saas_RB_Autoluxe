@@ -150,9 +150,17 @@ export function ProxyKioskPanel({
     router.refresh();
   }
 
-  const lateMinutes = selected
-    ? Math.max(0, wibNow().minutesOfDay - parseTimeToMinutes(selected.openTime))
-    : 0;
+  const [nowMinutes, setNowMinutes] = useState<number | null>(null);
+  useEffect(() => {
+    setNowMinutes(wibNow().minutesOfDay);
+    const t = window.setInterval(() => setNowMinutes(wibNow().minutesOfDay), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const lateMinutes =
+    selected && nowMinutes !== null
+      ? Math.max(0, nowMinutes - parseTimeToMinutes(selected.openTime))
+      : 0;
   const metrics = { lateMinutes, isLate: lateMinutes > 0 };
 
   async function handleProxyCheckIn() {

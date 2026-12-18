@@ -4,4 +4,13 @@
     <string name="title_activity_main">RB AUTOLUXE</string>
     <string name="package_name">com.rbautoluxe.app</string>
     <string name="custom_url_scheme">com.rbautoluxe.app</string>
+    <string name="shortcut_pos_short">POS Kasir</string>
+    <string name="shortcut_pos_long">Buka POS Kasir</string>
+    <string name="shortcut_queue_short">Antrean</string>
+    <string name="shortcut_queue_long">Detail Antrean</string>
+    <string name="shortcut_komisi_short">Komisi</string>
+    <string name="shortcut_komisi_long">Statistik Komisi</string>
+    <string name="shortcut_log_short">Detail Log</string>
+    <string name="shortcut_log_long">Detail Log Sistem</string>
+    <string name="widget_description">Pintasan cepat POS, Antrean, Komisi &amp; Log RB AUTOLUXE</string>
 </resources>

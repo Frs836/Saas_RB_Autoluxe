@@ -91,7 +91,7 @@ export default async function AbsensiPage() {
       });
     }
     proxyStaffList = ((teamRes.data as Array<Record<string, unknown>>) ?? [])
-      .filter((p) => p.id !== session.id)
+      .filter((p) => p.id !== session.id && p.role !== "owner")
       .map((p) => {
         const ws = (p.work_schedule as string | null) ?? "field";
         const defaultOpen = ws === "office" ? ((branch?.office_open_time as string) ?? "10:00:00") : ((branch?.operating_open_time as string) ?? "07:30:00");

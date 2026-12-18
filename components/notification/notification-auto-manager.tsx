@@ -133,15 +133,26 @@ export function NotificationAutoManager() {
   const [isSubscribing, setIsSubscribing] = useState(false);
   const [activeAlarm, setActiveAlarm] = useState<ActiveAlarm | null>(null);
   const profileIdRef = useRef<string | null>(null);
+  const alarmAudioRef = useRef<HTMLAudioElement | null>(null);
   const alarmContextRef = useRef<{
     branchName: string;
     operatingOpenTime: string;
     operatingCloseTime: string;
     personalOpenTime: string;
     todayCheckedIn: boolean;
+    alarmConfig: {
+      openEnabled: boolean;
+      openOffsetMinutes: number;
+      closeEnabled: boolean;
+      closeOffsetMinutes: number;
+      absenEnabled: boolean;
+      absenOffsetMinutes: number;
+      durationSeconds: number;
+      soundUrl: string | null;
+    };
   } | null>(null);
 
-  // 2B. Alarm real-time (10 menit sebelum buka, tutup, & jam absen pribadi)
+  // 2B. Alarm real-time (sesuai pengaturan offset menit, durasi & MP3 di /pengaturan/alarm)
   useEffect(() => {
     let active = true;
     async function loadAlarmContext() {
@@ -155,6 +166,16 @@ export function NotificationAutoManager() {
             operatingCloseTime: json.operatingCloseTime,
             personalOpenTime: json.personalOpenTime,
             todayCheckedIn: Boolean(json.todayCheckedIn),
+            alarmConfig: {
+              openEnabled: json.alarmConfig?.openEnabled !== false,
+              openOffsetMinutes: Number(json.alarmConfig?.openOffsetMinutes ?? 10),
+              closeEnabled: json.alarmConfig?.closeEnabled !== false,
+              closeOffsetMinutes: Number(json.alarmConfig?.closeOffsetMinutes ?? 10),
+              absenEnabled: json.alarmConfig?.absenEnabled !== false,
+              absenOffsetMinutes: Number(json.alarmConfig?.absenOffsetMinutes ?? 10),
+              durationSeconds: Number(json.alarmConfig?.durationSeconds ?? 60),
+              soundUrl: (json.alarmConfig?.soundUrl as string | null) ?? null,
+            },
           };
         }
       } catch {
@@ -165,6 +186,7 @@ export function NotificationAutoManager() {
     function evaluateAlarms() {
       const ctx = alarmContextRef.current;
       if (!ctx) return;
+      const cfg = ctx.alarmConfig;
       const { dateIso, minutes } = getWibClock();
       const isDismissed = (key: string) => {
         try {
@@ -178,16 +200,17 @@ export function NotificationAutoManager() {
       const closeMin = hhmmToMinutes(ctx.operatingCloseTime);
       const personalMin = hhmmToMinutes(ctx.personalOpenTime);
 
-      // Prioritas 1: Alarm 10 menit sebelum jam absen pribadi (jika belum absen)
+      // Prioritas 1: Alarm sebelum jam absen pribadi (non-owner & belum absen)
       if (
+        cfg.absenEnabled &&
         !ctx.todayCheckedIn &&
-        minutes >= personalMin - 10 &&
+        minutes >= personalMin - cfg.absenOffsetMinutes &&
         minutes < personalMin &&
         !isDismissed("ALARM_ABSEN")
       ) {
         setActiveAlarm({
           key: "ALARM_ABSEN",
-          title: `ALARM ABSENSI: 10 Menit Lagi (${ctx.personalOpenTime} WIB)`,
+          title: `ALARM ABSENSI: ${cfg.absenOffsetMinutes} Menit Lagi (${ctx.personalOpenTime} WIB)`,
           body: `Segera lakukan absen masuk di ${ctx.branchName} sebelum melewati jam masuk ${ctx.personalOpenTime} WIB agar tidak tercatat terlambat.`,
           actionHref: "/absensi",
           actionLabel: "Buka Halaman Absen",
@@ -195,15 +218,16 @@ export function NotificationAutoManager() {
         return;
       }
 
-      // Prioritas 2: Alarm 10 menit menuju jam buka carwash
+      // Prioritas 2: Alarm menuju jam buka carwash
       if (
-        minutes >= openMin - 10 &&
+        cfg.openEnabled &&
+        minutes >= openMin - cfg.openOffsetMinutes &&
         minutes < openMin &&
         !isDismissed("ALARM_OPEN")
       ) {
         setActiveAlarm({
           key: "ALARM_OPEN",
-          title: `ALARM BUKA CARWASH: 10 Menit Menuju ${ctx.operatingOpenTime} WIB`,
+          title: `ALARM BUKA CARWASH: ${cfg.openOffsetMinutes} Menit Menuju ${ctx.operatingOpenTime} WIB`,
           body: `Workshop ${ctx.branchName} akan buka pukul ${ctx.operatingOpenTime} WIB. Pastikan area siap melayani pelanggan.`,
           actionHref: "/pos",
           actionLabel: "Buka POS",
@@ -211,15 +235,16 @@ export function NotificationAutoManager() {
         return;
       }
 
-      // Prioritas 3: Alarm 10 menit menuju jam tutup carwash
+      // Prioritas 3: Alarm menuju jam tutup carwash
       if (
-        minutes >= closeMin - 10 &&
+        cfg.closeEnabled &&
+        minutes >= closeMin - cfg.closeOffsetMinutes &&
         minutes < closeMin &&
         !isDismissed("ALARM_CLOSE")
       ) {
         setActiveAlarm({
           key: "ALARM_CLOSE",
-          title: `ALARM TUTUP CARWASH: 10 Menit Menuju ${ctx.operatingCloseTime} WIB`,
+          title: `ALARM TUTUP CARWASH: ${cfg.closeOffsetMinutes} Menit Menuju ${ctx.operatingCloseTime} WIB`,
           body: `Workshop ${ctx.branchName} akan tutup pukul ${ctx.operatingCloseTime} WIB. Segera selesaikan unit, rapikan alat, dan siapkan tutup kasir.`,
           actionHref: "/pos",
           actionLabel: "Cek Kasir & Order",
@@ -238,10 +263,13 @@ export function NotificationAutoManager() {
     };
   }, []);
 
-  // Bunyikan alarm berulang setiap 2.5 detik selama overlay alarm aktif
+  // Bunyikan MP3 custom (atau sirine bawaan) sesuai durasi pada /pengaturan/alarm
   useEffect(() => {
     if (!activeAlarm) return;
-    playAlarmBurst();
+    const cfg = alarmContextRef.current?.alarmConfig;
+    const soundUrl = cfg?.soundUrl;
+    const durationMs = (cfg?.durationSeconds ?? 60) * 1000;
+
     if (isCapacitorNative()) {
       void showNativeLocalNotification(
         activeAlarm.title,
@@ -249,11 +277,49 @@ export function NotificationAutoManager() {
         activeAlarm.actionHref || "/dashboard",
       );
     }
-    const sirenInterval = setInterval(playAlarmBurst, 2500);
-    return () => clearInterval(sirenInterval);
+
+    let sirenInterval: ReturnType<typeof setInterval> | null = null;
+    if (soundUrl) {
+      const audio = new Audio(soundUrl);
+      audio.loop = true;
+      alarmAudioRef.current = audio;
+      audio.play().catch(() => {
+        playAlarmBurst();
+        sirenInterval = setInterval(playAlarmBurst, 2500);
+      });
+    } else {
+      playAlarmBurst();
+      sirenInterval = setInterval(playAlarmBurst, 2500);
+    }
+
+    let stopTimer: ReturnType<typeof setTimeout> | null = null;
+    if (durationMs > 0) {
+      stopTimer = setTimeout(() => {
+        if (sirenInterval) clearInterval(sirenInterval);
+        if (alarmAudioRef.current) {
+          alarmAudioRef.current.pause();
+          alarmAudioRef.current.currentTime = 0;
+        }
+      }, durationMs);
+    }
+
+    return () => {
+      if (sirenInterval) clearInterval(sirenInterval);
+      if (stopTimer) clearTimeout(stopTimer);
+      if (alarmAudioRef.current) {
+        alarmAudioRef.current.pause();
+        alarmAudioRef.current.currentTime = 0;
+        alarmAudioRef.current = null;
+      }
+    };
   }, [activeAlarm]);
 
   const dismissAlarm = () => {
+    if (alarmAudioRef.current) {
+      alarmAudioRef.current.pause();
+      alarmAudioRef.current.currentTime = 0;
+      alarmAudioRef.current = null;
+    }
     if (activeAlarm) {
       const { dateIso } = getWibClock();
       try {

@@ -34,21 +34,27 @@
   ],
   "shortcuts": [
     {
-      "name": "Absensi",
-      "short_name": "Absensi",
-      "url": "/absensi",
+      "name": "POS Kasir",
+      "short_name": "POS",
+      "url": "/pos",
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Antrean Order",
-      "short_name": "Order",
+      "name": "Detail Antrean",
+      "short_name": "Antrean",
       "url": "/pos/orders",
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Kas",
-      "short_name": "Kas",
-      "url": "/kas",
+      "name": "Statistik Komisi",
+      "short_name": "Komisi",
+      "url": "/komisi",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Detail Log Sistem",
+      "short_name": "Log Sistem",
+      "url": "/laporan/aktivitas",
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
     }
   ]

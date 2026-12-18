@@ -2,6 +2,7 @@ package com.rbautoluxe.app;
 
 import android.Manifest;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -53,6 +54,30 @@ public class MainActivity extends BridgeActivity {
         // Bridge native PrintManager agar Cetak / Simpan PDF berfungsi di dalam APK WebView
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().addJavascriptInterface(new AndroidPrintBridge(), "AndroidPrintBridge");
+        }
+        handleWidgetRouteIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleWidgetRouteIntent(intent);
+    }
+
+    private void handleWidgetRouteIntent(Intent intent) {
+        if (intent == null) return;
+        String route = intent.getStringExtra("extra_route");
+        if (route != null && route.startsWith("/") && this.bridge != null && this.bridge.getWebView() != null) {
+            final String safeRoute = route.replace("'", "");
+            this.bridge.getWebView().postDelayed(() -> {
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    this.bridge.getWebView().evaluateJavascript(
+                        "if(window.location.pathname !== '" + safeRoute + "'){window.location.assign('" + safeRoute + "');}",
+                        null
+                    );
+                }
+            }, 350);
         }
     }
 

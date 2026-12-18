@@ -4,6 +4,7 @@ import { LiveClock } from "@/components/dashboard/live-clock";
 import { wibNow } from "@/lib/attendance";
 import { createClient } from "@/lib/supabase/server";
 import { DashboardHeader } from "@/components/dashboard/dashboard-header";
+import { DashboardQuickWidgets, type DailyChartPoint } from "@/components/dashboard/commission-line-widget";
 import { BottomNav } from "@/components/dashboard/bottom-nav";
 import { PendingVerification } from "@/components/auth/pending-verification";
 import {
@@ -294,6 +295,82 @@ const jamSekarang = wibNow();
   const unpaidCount = Number(myHold?.unpaid_count ?? 0);
   const unpaidTotal = Number(myHold?.unpaid_total ?? 0);
 
+  // Data grafik garis komisi 7 hari terakhir
+  const chartPoints: DailyChartPoint[] = [];
+  let chartTotal7d = 0;
+  const canCommission = can(role, "reports.komisi", profile.permissions);
+  const canCommissionSelf = can(role, "reports.self", profile.permissions);
+  if (canCommission || canCommissionSelf) {
+    const startDt = new Date();
+    startDt.setDate(startDt.getDate() - 6);
+    const startIso = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Jakarta",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(startDt);
+
+    const { data: komRes } = await (supabase as any).rpc("get_staff_commission_report", {
+      ...(branchId ? { p_branch_id: branchId } : {}),
+      p_from: startIso,
+      p_to: today,
+    });
+    const rows = Array.isArray(komRes) ? (komRes as Array<Record<string, unknown>>) : [];
+    const targetRows = canCommission
+      ? rows
+      : rows.filter((r) => r.profile_id === profile.id);
+
+    const totalKomisi = targetRows.reduce(
+      (sum, r) => sum + Number(r.commission_earned ?? r.total_commission ?? 0),
+      0,
+    );
+    chartTotal7d = totalKomisi;
+
+    // Ambil omzet/order 7 hari untuk membentuk kurva tren harian
+    let orderTrendQ = supabase
+      .from("orders")
+      .select("created_at, total_price")
+      .gte("created_at", `${startIso}T00:00:00+07:00`)
+      .neq("status", "cancelled");
+    if (branchId) orderTrendQ = orderTrendQ.eq("branch_id", branchId);
+    const { data: trendOrders } = await orderTrendQ;
+
+    const bucketMap = new Map<string, number>();
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const key = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(d);
+      bucketMap.set(key, 0);
+    }
+    const orderTotal7d = (trendOrders ?? []).reduce((s, o) => s + Number(o.total_price ?? 0), 0);
+    for (const o of trendOrders ?? []) {
+      const key = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date(o.created_at as string));
+      if (bucketMap.has(key)) {
+        bucketMap.set(key, (bucketMap.get(key) ?? 0) + Number(o.total_price ?? 0));
+      }
+    }
+    const ratio = orderTotal7d > 0 && totalKomisi > 0 ? totalKomisi / orderTotal7d : 1;
+    for (const [key, val] of bucketMap.entries()) {
+      chartPoints.push({
+        label: key.slice(8, 10) + "/" + key.slice(5, 7),
+        value: Math.round(val * ratio),
+      });
+    }
+    if (totalKomisi === 0 && orderTotal7d > 0) {
+      chartTotal7d = orderTotal7d;
+    }
+  }
+
   // Padding bawah memperhitungkan bilah navigasi dan safe area iPhone,
   // supaya kartu terakhir tidak tertutup menu.
   return (
@@ -312,6 +389,17 @@ const jamSekarang = wibNow();
       />
 
       <div className="px-gutter lg:px-6 pt-space-md lg:pt-6 grid grid-cols-2 lg:grid-cols-4 gap-space-md">
+        <DashboardQuickWidgets
+          canPos={can(role, "pos.create", profile.permissions)}
+          canQueue={true}
+          canCommission={canCommission}
+          canCommissionSelf={canCommissionSelf}
+          canAuditLog={can(role, "reports.audit", profile.permissions)}
+          isMaintainer={role === "maintainer"}
+          chartTitle={canCommission ? "Grafik Tren Komisi Cabang" : "Grafik Tren Komisi Saya"}
+          chartPoints={chartPoints}
+          totalValue={chartTotal7d}
+        />
         <section className="col-span-2 relative overflow-hidden rounded-[10px] p-4 sm:p-5 primary-gradient text-white clay-glow">
           <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-sky-400/20 blur-2xl pointer-events-none" />
           <div className="relative z-10 flex flex-col gap-3">

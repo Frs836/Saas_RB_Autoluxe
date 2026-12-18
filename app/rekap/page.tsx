@@ -79,6 +79,7 @@ export default async function RekapPage() {
       "profiles",
     )
       .eq("is_active", true)
+      .neq("role", "owner")
       .order("full_name"),
     branchId
       ? supabase

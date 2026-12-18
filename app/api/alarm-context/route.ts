@@ -22,9 +22,11 @@ export async function GET() {
       .eq("id", session.id)
       .maybeSingle(),
     branchId
-      ? supabase
+      ? (supabase as any)
           .from("branches")
-          .select("branch_name, operating_open_time, operating_close_time, office_open_time, office_close_time")
+          .select(
+            "branch_name, operating_open_time, operating_close_time, office_open_time, office_close_time, alarm_open_enabled, alarm_open_offset_minutes, alarm_close_enabled, alarm_close_offset_minutes, alarm_absen_enabled, alarm_absen_offset_minutes, alarm_duration_seconds, alarm_sound_url",
+          )
           .eq("id", branchId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
@@ -39,42 +41,48 @@ export async function GET() {
   const prof = profileRes.data as {
     work_schedule?: string | null;
     custom_open_time?: string | null;
-    custom_close_time?: string | null;
   } | null;
 
-  const branch = branchRes.data as {
-    branch_name?: string | null;
-    operating_open_time?: string | null;
-    operating_close_time?: string | null;
-    office_open_time?: string | null;
-    office_close_time?: string | null;
-  } | null;
+  const branch = branchRes.data as Record<string, unknown> | null;
 
-  const operatingOpen = (branch?.operating_open_time ?? "07:30:00").slice(0, 5);
-  const operatingClose = (branch?.operating_close_time ?? "21:00:00").slice(0, 5);
+  const operatingOpen = ((branch?.operating_open_time as string) ?? "07:30:00").slice(0, 5);
+  const operatingClose = ((branch?.operating_close_time as string) ?? "21:00:00").slice(0, 5);
   const defaultPersonalOpen =
     prof?.work_schedule === "office"
-      ? (branch?.office_open_time ?? "10:00:00").slice(0, 5)
+      ? ((branch?.office_open_time as string) ?? "10:00:00").slice(0, 5)
       : operatingOpen;
   const personalOpen = prof?.custom_open_time
     ? String(prof.custom_open_time).slice(0, 5)
     : defaultPersonalOpen;
 
   const log = logRes.data as { clock_in?: string | null; status?: string | null } | null;
-  const todayCheckedIn = Boolean(
-    log?.clock_in ||
-      (log?.status && ["izin", "sakit", "cuti"].includes(log.status)),
-  );
+  // Owner tidak wajib absen sehingga todayCheckedIn dianggap true untuk menonaktifkan alarm absen
+  const todayCheckedIn =
+    session.role === "owner" ||
+    Boolean(
+      log?.clock_in ||
+        (log?.status && ["izin", "sakit", "cuti"].includes(log.status)),
+    );
 
   return NextResponse.json(
     {
       authenticated: true,
-      branchName: branch?.branch_name ?? "RB AUTOLUXE",
+      branchName: (branch?.branch_name as string) ?? "RB AUTOLUXE",
       operatingOpenTime: operatingOpen,
       operatingCloseTime: operatingClose,
       personalOpenTime: personalOpen,
       todayCheckedIn,
       role: session.role,
+      alarmConfig: {
+        openEnabled: branch?.alarm_open_enabled !== false,
+        openOffsetMinutes: Number(branch?.alarm_open_offset_minutes ?? 10),
+        closeEnabled: branch?.alarm_close_enabled !== false,
+        closeOffsetMinutes: Number(branch?.alarm_close_offset_minutes ?? 10),
+        absenEnabled: session.role !== "owner" && branch?.alarm_absen_enabled !== false,
+        absenOffsetMinutes: Number(branch?.alarm_absen_offset_minutes ?? 10),
+        durationSeconds: Number(branch?.alarm_duration_seconds ?? 60),
+        soundUrl: (branch?.alarm_sound_url as string | null) ?? null,
+      },
     },
     { status: 200, headers: { "Cache-Control": "no-store" } },
   );

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="rba_pos"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_pos_short"
+        android:shortcutLongLabel="@string/shortcut_pos_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.rbautoluxe.app"
+            android:targetClass="com.rbautoluxe.app.MainActivity">
+            <extra android:name="extra_route" android:value="/pos" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="rba_queue"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_queue_short"
+        android:shortcutLongLabel="@string/shortcut_queue_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.rbautoluxe.app"
+            android:targetClass="com.rbautoluxe.app.MainActivity">
+            <extra android:name="extra_route" android:value="/pos/orders" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="rba_komisi"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_komisi_short"
+        android:shortcutLongLabel="@string/shortcut_komisi_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.rbautoluxe.app"
+            android:targetClass="com.rbautoluxe.app.MainActivity">
+            <extra android:name="extra_route" android:value="/komisi" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="rba_log"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_log_short"
+        android:shortcutLongLabel="@string/shortcut_log_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.rbautoluxe.app"
+            android:targetClass="com.rbautoluxe.app.MainActivity">
+            <extra android:name="extra_route" android:value="/laporan/aktivitas" />
+        </intent>
+    </shortcut>
+</shortcuts>

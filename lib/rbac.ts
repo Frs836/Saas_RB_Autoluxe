@@ -108,6 +108,7 @@ export const PERMISSIONS = [
   "branch.manage",
   "system.maintenance",
   "system.permissions",
+  "system.alarm_settings",
 
   /* Komisi */
   "commission.manage",   // setting tarif komisi per karyawan
@@ -222,6 +223,7 @@ export const PERMISSION_MODULES: readonly PermissionModule[] = [
       { key: "data.import", label: "Impor Data Massal (Excel)", actionType: "Create" },
       { key: "system.maintenance", label: "Maintenance & Speed Test", actionType: "Scope" },
       { key: "system.permissions", label: "Atur Hak Akses per Role", actionType: "Scope" },
+      { key: "system.alarm_settings", label: "Atur Alarm & Suara MP3 Operasional", actionType: "Update" },
     ],
   },
 ];
@@ -387,6 +389,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "data.import",
     "system.maintenance",
     "system.permissions",
+    "system.alarm_settings",
     "commission.manage",
   ],
   owner: [
@@ -432,6 +435,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "data.import",
     "system.maintenance",
     "system.permissions",
+    "system.alarm_settings",
     "commission.manage",
   ],
 };
@@ -633,6 +637,7 @@ export type ProfileMenuItem = {
 export const PROFILE_MENU: readonly ProfileMenuItem[] = [
   // Staf & Cabang
   { label: "Pengaturan Cabang", caption: "Alamat, titik GPS & jam operasional", icon: "tune", href: "/pengaturan/cabang", permission: "branch.manage", category: "staf_cabang" },
+  { label: "Pengaturan Alarm", caption: "Waktu bunyi, durasi & upload MP3 alarm", icon: "alarm", href: "/pengaturan/alarm", permission: "system.alarm_settings", category: "staf_cabang" },
   { label: "Kelola Staf", caption: "Foto, jabatan, jadwal, dan pindah cabang", icon: "schedule", href: "/pengaturan/karyawan", permission: "staff.manage", category: "staf_cabang" },
   { label: "Data Wajah Staf", caption: "Tinjau sampel wajah staf", icon: "face_retouching_natural", href: "/pengaturan/wajah", permission: "staff.manage", category: "staf_cabang" },
   { label: "Hak Akses Role", caption: "Atur izin akses fitur per role", icon: "admin_panel_settings", href: "/pengaturan/hak-akses", permission: "system.permissions", category: "staf_cabang" },

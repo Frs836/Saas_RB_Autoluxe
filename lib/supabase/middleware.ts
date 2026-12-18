@@ -4,7 +4,7 @@ import { USER_EMAIL_HEADER, USER_ID_HEADER } from "@/lib/session-headers";
 import type { Database } from "@/lib/supabase/database.types";
 
 const AUTH_PAGES = ["/login", "/register"];
-const PUBLIC_PAGES = ["/track"];
+const PUBLIC_PAGES = ["/track", "/tv"];
 
 /**
  * Identitas hasil verifikasi proxy diteruskan lewat header permintaan.

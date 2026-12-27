@@ -52,9 +52,10 @@ public class MainActivity extends BridgeActivity {
             );
         }
 
-        // Bridge native PrintManager agar Cetak / Simpan PDF berfungsi di dalam APK WebView
+        // Bridge native PrintManager & AlarmManager agar cetak PDF & alarm background berfungsi di APK
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().addJavascriptInterface(new AndroidPrintBridge(), "AndroidPrintBridge");
+            this.bridge.getWebView().addJavascriptInterface(new AndroidAlarmBridge(), "AndroidAlarmBridge");
         }
         handleWidgetRouteIntent(getIntent());
     }
@@ -104,6 +105,20 @@ public class MainActivity extends BridgeActivity {
                 tryApplyPendingRoute(attempt + 1);
             }
         }, 300);
+    }
+
+    private class AndroidAlarmBridge {
+        @JavascriptInterface
+        public void syncAlarms(final String configJson) {
+            RbaAlarmReceiver.saveAndScheduleAll(MainActivity.this, configJson);
+        }
+
+        @JavascriptInterface
+        public void stopAlarm() {
+            Intent stopIntent = new Intent(MainActivity.this, RbaAlarmService.class);
+            stopIntent.setAction(RbaAlarmService.ACTION_STOP);
+            startService(stopIntent);
+        }
     }
 
     private class AndroidPrintBridge {

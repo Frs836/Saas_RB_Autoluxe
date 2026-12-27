@@ -225,6 +225,63 @@ export function NotificationAutoManager() {
                 null,
             },
           };
+
+          // Jadwalkan alarm native Android (AlarmManager) agar tetap berbunyi meski APK ditutup
+          const bridge = (
+            window as unknown as {
+              AndroidAlarmBridge?: {
+                syncAlarms?: (json: string) => void;
+                stopAlarm?: () => void;
+              };
+            }
+          ).AndroidAlarmBridge;
+
+          if (bridge?.syncAlarms && alarmContextRef.current) {
+            const c = alarmContextRef.current;
+            const cfg = c.alarmConfig;
+            const splitTrigger = (baseHhmm: string, offsetMin: number) => {
+              const total = (hhmmToMinutes(baseHhmm) - offsetMin + 1440) % 1440;
+              return { hour: Math.floor(total / 60), minute: total % 60 };
+            };
+            const openTrig = splitTrigger(c.operatingOpenTime, cfg.openOffsetMinutes);
+            const closeTrig = splitTrigger(c.operatingCloseTime, cfg.closeOffsetMinutes);
+            const absenTrig = splitTrigger(c.personalOpenTime, cfg.absenOffsetMinutes);
+
+            bridge.syncAlarms(
+              JSON.stringify([
+                {
+                  enabled: cfg.absenEnabled && !c.todayCheckedIn,
+                  hour: absenTrig.hour,
+                  minute: absenTrig.minute,
+                  title: `ALARM ABSENSI: ${cfg.absenOffsetMinutes} Menit Lagi (${c.personalOpenTime} WIB)`,
+                  body: `Segera lakukan absen masuk di ${c.branchName} sebelum ${c.personalOpenTime} WIB.`,
+                  route: "/absensi",
+                  soundUrl: cfg.absenSoundUrl ?? cfg.soundUrl ?? "",
+                  durationSec: cfg.durationSeconds,
+                },
+                {
+                  enabled: cfg.openEnabled,
+                  hour: openTrig.hour,
+                  minute: openTrig.minute,
+                  title: `ALARM BUKA CARWASH: ${cfg.openOffsetMinutes} Menit Menuju ${c.operatingOpenTime} WIB`,
+                  body: `Workshop ${c.branchName} akan buka pukul ${c.operatingOpenTime} WIB.`,
+                  route: "/pos",
+                  soundUrl: cfg.openSoundUrl ?? cfg.soundUrl ?? "",
+                  durationSec: cfg.durationSeconds,
+                },
+                {
+                  enabled: cfg.closeEnabled,
+                  hour: closeTrig.hour,
+                  minute: closeTrig.minute,
+                  title: `ALARM TUTUP CARWASH: ${cfg.closeOffsetMinutes} Menit Menuju ${c.operatingCloseTime} WIB`,
+                  body: `Workshop ${c.branchName} akan tutup pukul ${c.operatingCloseTime} WIB.`,
+                  route: "/pos",
+                  soundUrl: cfg.closeSoundUrl ?? cfg.soundUrl ?? "",
+                  durationSec: cfg.durationSeconds,
+                },
+              ]),
+            );
+          }
         }
       } catch {
         // non-critical
@@ -368,6 +425,13 @@ export function NotificationAutoManager() {
   }, [activeAlarm]);
 
   const dismissAlarm = () => {
+    try {
+      (
+        window as unknown as { AndroidAlarmBridge?: { stopAlarm?: () => void } }
+      ).AndroidAlarmBridge?.stopAlarm?.();
+    } catch {
+      // ignore
+    }
     if (alarmAudioRef.current) {
       alarmAudioRef.current.pause();
       alarmAudioRef.current.currentTime = 0;

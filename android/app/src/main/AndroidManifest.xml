@@ -64,6 +64,20 @@
                 android:resource="@xml/rba_queue_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".RbaAlarmReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.rbautoluxe.app.TRIGGER_ALARM" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".RbaAlarmService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -97,8 +111,11 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Re-subscribe to push on device reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Foreground service for notification delivery -->
+    <!-- Foreground service for notification & alarm delivery -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
